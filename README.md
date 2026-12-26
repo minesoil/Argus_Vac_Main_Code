@@ -1,5 +1,11 @@
 # Argus Vac · Master code
 
+## V3.6 navigation experiment · 26 December 2026
+
+[Read the comparison and run a test](robot_control/argus_avoidance/results/2026-12-26-v36/README.md) · [V3.5 baseline](robot_control/argus_avoidance/results/2026-12-23-v35/README.md)
+
+V3.6 reached the timer in all 48 simulations. It also produced four prolonged spins, up from two. The planner is opt-in and offline. The installed manual controller and default simulator policy are unchanged.
+
 ## V3.3 manual controller · 24 December 2026
 
 [Orange Pi setup and checks](robot_control/argus_avoidance/V33.md) · [Field record](https://github.com/minesoil/Argus.vac-manual/blob/docs/v31-shadow/robot_control/progress/2026-12-24-argus-direct.md)

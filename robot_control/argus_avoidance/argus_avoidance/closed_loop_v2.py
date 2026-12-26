@@ -18,6 +18,7 @@ from .loops_v22 import AttemptHistory, LoopTrail, approach_reserve
 from .oscillation_v2 import HeadingHistory
 from .v3.pilot import Pilot
 from .v3.escape import EscapePilot, RegisteredPilot
+from .v3.recovery import RecoveryPilot
 from .v3.tracking import Tracker
 
 BODY = Envelope(.22, .18, .19, .04, .32)
@@ -26,6 +27,8 @@ SUBSTEPS = 5
 # Current decision interval + queued request + braking + 3 cm model allowance.
 PIVOT_TRAVEL = .16*(2*DT) + .16**2/(2*.6) + .03
 END = {'INCOMPLETE', 'TIMEOUT', 'FAULT_STOP', 'CANCELLED', 'COMPLETE'}
+POLICIES = ('baseline', 'memory', 'adaptive', 'wide', 'predictive', 'recovery',
+            'coverage', 'loops', 'v3', 'v31', 'v34', 'v34rank', 'v35', 'v36')
 
 
 class RankingTracker(Tracker):
@@ -50,7 +53,7 @@ def run(room, seconds=300, seed=1, noise=.005, angle=90, dropout=(),
     if not 0 < angle <= 180 or seconds <= 0:
         raise ValueError('Invalid trial')
     tracking = policy in ('v31', 'v34rank')
-    escape = policy == 'v35'
+    escape = policy in ('v35', 'v36')
     registered = tracking or policy == 'v34' or escape
     v3 = registered or policy == 'v3'
     loops = policy == 'loops' or v3
@@ -62,14 +65,14 @@ def run(room, seconds=300, seed=1, noise=.005, angle=90, dropout=(),
                          pivot_travel=PIVOT_TRAVEL if policy == 'predictive' or recovery else None)
     sensor, score = Sensor(room, seed, noise), Scorer(room, BODY)
     x, y, yaw = room.start
-    if policy not in ('baseline', 'memory', 'adaptive', 'wide', 'predictive', 'recovery', 'coverage', 'loops', 'v3', 'v31', 'v34', 'v34rank', 'v35'):
+    if policy not in POLICIES:
         raise ValueError('Unknown policy')
     if delay_aware and not recovery:
         raise ValueError('Delay candidate requires recovery policy')
     budget = DelayBudget() if delay_aware else None
     if loops:
         pilots = {'v3': Pilot, 'v31': Tracker, 'v34': RegisteredPilot,
-                  'v34rank': RankingTracker, 'v35': EscapePilot}
+                  'v34rank': RankingTracker, 'v35': EscapePilot, 'v36': RecoveryPilot}
         trail = pilots[policy](width_cm) if v3 else LoopTrail()
         history = AttemptHistory()
     else:
@@ -222,7 +225,7 @@ if __name__ == '__main__':
     p.add_argument('--angle', type=float, default=90)
     p.add_argument('--noise', type=float, default=.005)
     p.add_argument('--output', type=Path)
-    p.add_argument('--policy', choices=('baseline','memory','adaptive','wide','predictive','recovery','coverage','loops','v3','v31','v34','v34rank','v35'), default='baseline')
+    p.add_argument('--policy', choices=POLICIES, default='baseline')
     p.add_argument('--delay-aware', action='store_true')
     p.add_argument('--width-cm', type=int, default=16)
     a = p.parse_args()

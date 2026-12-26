@@ -62,7 +62,7 @@ def tables(groups, expected):
             row['contacts'] = int(any(q['clearance'] <= 0 for q in trace))
             row['duration_s'] = result.get('duration_s')
             row['turns'] = result['transitions'].get('REORIENT', 0)
-            if 'v35' in groups:
+            if 'v35' in groups or 'v36' in groups:
                 # The terminal contact substep has a pose but no pilot diagnostics.
                 row.update(corner_stats(trace))
             # A substep contact can end the trace between sensor samples.
@@ -99,8 +99,10 @@ def main():
     parser.add_argument('--v34', type=Path)
     parser.add_argument('--v34rank', type=Path)
     parser.add_argument('--v35', type=Path)
+    parser.add_argument('--v36', type=Path)
     args = parser.parse_args()
-    groups = {p: getattr(args, p).glob('*.json') for p in ('loops', 'v3', 'v31', 'v34', 'v34rank', 'v35')
+    groups = {p: getattr(args, p).glob('*.json')
+              for p in ('loops', 'v3', 'v31', 'v34', 'v34rank', 'v35', 'v36')
               if getattr(args, p)}
     if len(groups) < 2:
         parser.error('Select at least two policies')

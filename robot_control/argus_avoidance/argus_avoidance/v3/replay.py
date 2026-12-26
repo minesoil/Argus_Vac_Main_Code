@@ -22,7 +22,7 @@ GOLD = (105, 191, 255)
 DARK = (34, 21, 10)
 FPS = 20
 LABELS = {'loops': 'V2.2', 'v3': 'V3 alpha', 'v31': 'V3.1',
-          'v34': 'V3.4', 'v34rank': 'V3.4 R', 'v35': 'V3.5'}
+          'v34': 'V3.4', 'v34rank': 'V3.4 R', 'v35': 'V3.5', 'v36': 'V3.6'}
 
 
 def text(image, x, y, line, color=INK, scale=.65, weight=1):
@@ -257,7 +257,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
     parser.add_argument('--before', choices=LABELS, default='loops')
-    parser.add_argument('--after', choices=('v3', 'v31', 'v34', 'v34rank', 'v35'), default='v3')
+    parser.add_argument('--after', choices=('v3', 'v31', 'v34', 'v34rank', 'v35', 'v36'), default='v3')
     parser.add_argument('--speed', type=int, choices=(5, 10, 20, 90), default=10)
     parser.add_argument('--study', action='store_true', help='Render the V3.4 study against V3.1')
     parser.add_argument('--output', type=Path)
