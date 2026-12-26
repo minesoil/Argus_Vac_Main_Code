@@ -6,7 +6,7 @@ import numpy as np
 from .mapping import LocalMap
 
 
-def walls(scan, prior=None):
+def walls(scan, prior=None, *, diagnostics=None):
     """Find a common wall orientation and runs of consistent normal distances.
 
     The simulated minimum of five rays is generally off the bin centre. Use
@@ -34,6 +34,10 @@ def walls(scan, prior=None):
     valid = (step < .025) & (np.roll(step, 1, axis=2) < .025)
     support = valid & np.roll(valid, 1, axis=2) & (span < .025)
     scores = (support * (1. - (span/.025)**2)).sum(axis=(0, 2))
+    if diagnostics is not None:
+        best = int(scores.argmax())
+        diagnostics.update(score=float(scores[best]),
+                           spans=support[:, best].sum(axis=1).tolist())
     if scores.max() < 5:
         return None
     i = int(scores.argmax())
@@ -77,21 +81,27 @@ class WallMap(LocalMap):
         super().__init__(footprint)
         self.anchors = ([], [])
         self.ambiguous = False
+        self.registration_issue = None
 
     def register(self, scan, points):
         initial = self.distance is None
         fit = walls(scan, None if initial else self.yaw)
         self.ambiguous = True
         self.confidence = 0.
+        self.registration_issue = None
         if fit is None:
+            self.registration_issue = 'Insufficient straight wall support'
             return
         yaw, lines = fit
         if not all(lines):
+            missing = ', '.join(axis for axis, group in zip('XY', lines) if not group)
+            self.registration_issue = 'Missing wall-normal axis: ' + missing
             return
         if not initial:
             shifts = [correction(bank, obs, p) for bank, obs, p in
                       zip(self.anchors, lines, (self.x, self.y))]
             if None in shifts:
+                self.registration_issue = 'No unambiguous position correction'
                 return
             self.x += shifts[0]
             self.y += shifts[1]
