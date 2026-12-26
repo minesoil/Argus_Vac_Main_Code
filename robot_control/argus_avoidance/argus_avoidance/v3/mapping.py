@@ -1,9 +1,12 @@
 """Short-range LiDAR mapping for simulation. Coordinates are relative to start."""
 import math
 from dataclasses import dataclass
+from sys import float_info
 
 import cv2
 import numpy as np
+
+from ..c1 import Sweep
 
 CELL = .05
 SIZE = 401
@@ -30,6 +33,10 @@ def pixel(x, y):
 
 def inside(x, y):
     return 0 <= x < SIZE and 0 <= y < SIZE
+
+
+def _finite_number(value):
+    return type(value) in (int, float) and -float_info.max <= value <= float_info.max
 
 
 def endpoints(scan):
@@ -99,13 +106,19 @@ class LocalMap:
             self.match(points)
 
     def observe(self, now, sweep, pose):
-        if sweep is None or sweep.sequence <= self.last_sequence:
+        if (not isinstance(sweep, Sweep) or type(sweep.sequence) is not int
+                or sweep.sequence <= self.last_sequence):
             return False
+        # Once an integer sequence is seen, a corrected replay is still stale.
         self.last_sequence = sweep.sequence
-        if not (self.last_finish <= sweep.started < sweep.finished <= now
-                and now - sweep.started <= .30 and sweep.nodes >= 100
-                and len(sweep.ranges) == 72
-                and all(.05 <= v <= 12 for v in sweep.ranges)):
+        if not (all(_finite_number(t) for t in (now, sweep.started, sweep.finished))
+                and self.last_finish <= sweep.started < sweep.finished <= now
+                and now - sweep.started <= .30):
+            return False
+        if not (type(sweep.nodes) is int and sweep.nodes >= 100
+                and type(sweep.ranges) is tuple and len(sweep.ranges) == 72
+                and all(type(value) in (float, int) and .05 <= value <= 12
+                        for value in sweep.ranges)):
             return False
         self.last_finish = sweep.finished
         scan = sweep.scan(*pose)
