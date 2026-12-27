@@ -48,12 +48,31 @@ Each row is a single low-priority run with synthetic Galley B data, seed 73, com
 
 All the measured overruns occurred during stationary assessments after a failed exit. The 200 ms interval comes from the simulator. A fast typical tick cannot guarantee a timely response to a real obstacle.
 
+## Rechecking the slow decision
+
+At 274.2 s the planner compared several exits. It kept recalculating the same midpoint angles within each [pivot check](../../argus_avoidance/pivot_v2.py). The first change computes those angles once per call and skips the remaining separation tests for a sector when the first bound already rules it out. That brought the V3.7 peak down to 203.02 ms.
+
+The second change uses the largest possible projection of the rectangular body to [exclude distant sectors](../../argus_avoidance/clearance_v2.py) before evaluating their angles. It preserves the order of the sectors and the independent adapter check. No map, scan or decision carries over to another call.
+
+| [Same Pi and case](timing-geometry.csv) | Decisions | Median | 95th percentile | Maximum | Over 200 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V3.5 | 1,434 | 5.35 ms | 20.34 ms | 137.68 ms | 0 |
+| V3.6 | 1,506 | 5.46 ms | 20.88 ms | 191.05 ms | 0 |
+| V3.7, first run | 1,506 | 5.43 ms | 20.77 ms | 190.45 ms | 0 |
+| V3.7, second run | 1,506 | 5.47 ms | 20.87 ms | 190.93 ms | 0 |
+| V3.7, third run | 1,506 | 5.50 ms | 20.96 ms | 191.81 ms | 0 |
+
+The [comparison log](geometry-parity.csv) covers 65 saved simulations per policy. All 195 matched the original result and every field in 342,825 decision rows after both changes. The comparison reran each scene from its saved initial conditions and compared the full JSON after sorting object keys. All 432 short fault trials reproduced the saved rows too. The [focused tests](../../tests/test_geometry_parity.py) check floating-point boundaries, signed zero, extreme inputs and the fallback for long horizons.
+
+The highest V3.7 time left 8.19 ms in this simulation interval. Real observations age before the calculation even starts. A late decision still has to be discarded. These measurements do not qualify autonomous control.
+
 ## Reproduce the study
 
 Start in `robot_control/argus_avoidance`. Choose a fresh CSV path. The commands below use synthetic input with no motor or sensor connection.
 
 ```sh
 python -B -m unittest tests.test_landing_v37 tests.test_fault_study tests.test_timing_study
+python -B -m unittest tests.test_geometry_parity tests.test_clearance_v2 tests.test_pivot_v2
 python -B -m argus_avoidance.v3.fault_study faults-local.csv --workers 2
 python -B -m argus_avoidance.v3.timing_study galley-b --policy v37 --seconds 300 --seed 73 --stress combined
 ```

@@ -2,6 +2,10 @@
 import math
 
 
+# Keep unusual caller-supplied horizons from allocating an unbounded cache.
+MAX_CACHED_MIDPOINTS = 1024
+
+
 def pivot_gap(scan, envelope, travel):
     """Conservative gap (m) to every unknown sector, not proof of an exit.
 
@@ -23,15 +27,23 @@ def pivot_gap(scan, envelope, travel):
     count = math.ceil(travel/.01)
     step = travel/count
     half = abs(scan.angle_increment)/2
+
+    def midpoints():
+        for j in range(count):
+            x, y = (j+.5)*step - scan.sensor_x, -scan.sensor_y
+            yield math.hypot(x, y), math.atan2(y, x)
+
+    samples = None
     best = math.inf
     for i, depth in enumerate(scan.ranges):
         bearing = scan.angle_min + scan.sensor_yaw + i*scan.angle_increment
-        for j in range(count):
-            x, y = (j+.5)*step - scan.sensor_x, -scan.sensor_y
-            r = math.hypot(x, y)
+        if i == 0 and count <= MAX_CACHED_MIDPOINTS:
+            # Midpoint geometry is independent of the sector bearing.
+            samples = tuple(midpoints())
+        for r, angle in (samples if samples is not None else midpoints()):
             if depth-r >= best:
                 continue
-            delta = abs(math.remainder(math.atan2(y, x)-bearing, math.tau))
+            delta = abs(math.remainder(angle-bearing, math.tau))
             off = max(0., delta-half)
             # Nearest point on the closest sector ray, clipped to its depth.
             projection = r*math.cos(off)

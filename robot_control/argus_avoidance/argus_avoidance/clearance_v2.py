@@ -35,8 +35,15 @@ def clearance(scan: Scan, envelope: Envelope, *, left_deg=90., right_deg=90.) ->
     e = envelope
     half = abs(scan.angle_increment) / 2
     ch, sh = math.cos(half), math.sin(half)
-    bins = [(scan.sensor_yaw + scan.angle_min + i * scan.angle_increment, depth)
-            for i, depth in enumerate(scan.ranges)]
+    bins = []
+    angle_limit = 2 * math.tau  # covers C1 bearings at every supported sensor yaw
+    for i, depth in enumerate(scan.ranges):
+        angle = scan.sensor_yaw + scan.angle_min + i * scan.angle_increment
+        chord = None
+        if (-angle_limit <= angle <= angle_limit and type(depth) in (int, float)
+                and .05 <= depth <= 12.):
+            chord = depth * ch
+        bins.append((angle, depth, chord))
 
     def box(yaw, travel):
         # In box axes the exact translational sweep extends only the front.
@@ -44,6 +51,10 @@ def clearance(scan: Scan, envelope: Envelope, *, left_deg=90., right_deg=90.) ->
         sx = c * scan.sensor_x + s * scan.sensor_y
         sy = c * scan.sensor_y - s * scan.sensor_x
         front = e.front + travel
+        # Bound each support term in the same arithmetic order as support().
+        support_limit = max(front, e.rear) + e.half_width + abs(sx) + abs(sy)
+        if not math.isfinite(support_limit):
+            support_limit = math.inf
 
         def support(x, y):
             # Furthest box projection on unit (x,y), relative to the sensor.
@@ -51,12 +62,22 @@ def clearance(scan: Scan, envelope: Envelope, *, left_deg=90., right_deg=90.) ->
                     - sx * x - sy * y)
 
         best = math.inf
-        for angle, depth in bins:
+        for angle, depth, chord in bins:
+            # A finite C1 chord is at most 12 m in magnitude. A strict
+            # comparison also leaves the shortcut disabled with an infinite limit.
+            if chord is not None and chord - support_limit > best:
+                continue
             x, y = math.cos(angle - yaw), math.sin(angle - yaw)
             # The entire infinite sector lies beyond its near chord and
             # between its two edge rays. Each inward normal gives a lower
             # bound on separation; any separating axis suffices.
-            gap = max(depth * ch - support(x, y),
+            if chord is None:
+                chord = depth * ch
+            first = chord - support(x, y)
+            # Additional axes can only increase this sector's lower bound.
+            if math.isfinite(first) and first >= best:
+                continue
+            gap = max(first,
                       -support(sh * x - ch * y, sh * y + ch * x),
                       -support(sh * x + ch * y, sh * y - ch * x))
             # A box axis bounds the sector only if BOTH rays project
