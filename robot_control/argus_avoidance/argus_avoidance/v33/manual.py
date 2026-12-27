@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import ssl
 import subprocess
+import sys
 import threading
 import time
 
@@ -326,9 +327,10 @@ def main():
     parser.add_argument("--token-file", help=argparse.SUPPRESS)  # Older systemd units
     parser.add_argument("--mega", required=True)
     parser.add_argument("--allow-development", action="store_true")
+    parser.add_argument("--sweep-export-socket", type=Path, help="Optional private local C1 sweep socket")
     args = parser.parse_args()
     done = threading.Event()
-    server = motor = sensors = None
+    server = motor = sensors = sweep_export = None
     control = None
     try:
         server = Server(("10.42.0.1", 8833), ManualHandler)
@@ -347,6 +349,15 @@ def main():
         sensors.start()
         server.control, server.sensors = control, sensors
         threading.Thread(target=watchdog, args=(control, done), daemon=True).start()
+        if args.sweep_export_socket is not None:
+            try:
+                from .sweep_export import SweepExport
+
+                pose = tuple(sensors.profile.get(key) for key in ("front_deg", "sensor_x", "sensor_y"))
+                sweep_export = SweepExport(args.sweep_export_socket, lambda: sensors.reader.latest, pose)
+                sweep_export.start()
+            except (ImportError, OSError, ValueError, OverflowError, RuntimeError):
+                print("Argus sweep export unavailable", file=sys.stderr)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -362,8 +373,12 @@ def main():
             elif motor:
                 motor.close()
         finally:
-            if sensors:
-                sensors.close()
+            try:
+                if sweep_export is not None:
+                    sweep_export.close()
+            finally:
+                if sensors:
+                    sensors.close()
 
 
 if __name__ == "__main__":

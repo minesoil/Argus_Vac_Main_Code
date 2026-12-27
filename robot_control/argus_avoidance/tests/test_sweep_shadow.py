@@ -1,0 +1,316 @@
+"""Offline protocol, expiry and filesystem checks for the local HOLD reader."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import json
+import math
+import os
+from pathlib import Path
+import socket
+import tempfile
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+
+from argus_avoidance.rooms_v2 import ROOMS, Sensor
+from argus_avoidance.v3.sweep_data import record
+from argus_avoidance.v33 import sweep_shadow as shadow
+from argus_avoidance.v33.navigation import Navigation
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1.
+
+    def __call__(self):
+        return self.now
+
+    def wait(self, seconds):
+        self.now += seconds
+
+
+def packet(clock, sequence, *, generation='a' * 32, pose=None, age=.08, ranges=None):
+    return (json.dumps({
+        'format': shadow.FORMAT, 'generation': generation,
+        'served_at': clock(), 'pose': [7.5, .08, 0.] if pose is None else pose,
+        'sweep': {'sequence': sequence, 'nodes': 360, 'started': clock() - age,
+                  'finished': clock() - .01,
+                  'ranges': [2.] * 72 if ranges is None else ranges},
+    }) + '\n').encode()
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_only_one_complete_utf8_record_with_exact_fields_is_accepted(self):
+        valid = packet(Clock(), 1)
+        frame = shadow.decode_record(valid)
+        self.assertEqual(frame.pose, (7.5, .08, 0.))
+        self.assertEqual(frame.sweep.nodes, 360)
+        self.assertEqual(frame.sweep.ranges, (2.,) * 72)
+        malformed = [
+            valid.rstrip(), valid + b'\n', b'\xff\n', b'{}\n',
+            valid.replace(b'"sequence": 1', b'"sequence": true'),
+            valid.replace(b'"sequence": 1', b'"sequence": 1, "sequence": 2'),
+            valid.replace(b'"nodes": 360', b'"nodes": 99'),
+            valid.replace(b'"nodes": 360', b'"nodes": 12345678900000000000'),
+            valid.replace(b'7.5,', b'1e10000,'),
+            valid.replace(b'7.5,', b'true,'),
+            valid.replace(b'2.0', b'12.1', 1),
+            valid.replace(b'2.0', b'Infinity', 1),
+            b' ' * shadow.MAX_RECORD + valid,
+        ]
+        for index, body in enumerate(malformed):
+            with self.subTest(index=index), self.assertRaises(shadow.InvalidPacket):
+                shadow.decode_record(body)
+
+    def test_null_sector_stays_unknown(self):
+        frame = shadow.decode_record(packet(Clock(), 1, ranges=[None, *([2.] * 71)]))
+        self.assertTrue(math.isnan(frame.sweep.ranges[0]))
+        self.assertEqual(frame.sweep.ranges[1:], (2.,) * 71)
+
+
+class ObserverTests(unittest.TestCase):
+    def run_frames(self, frames, *, clock=None, cancelled=lambda: False):
+        clock = clock or Clock()
+        remaining = iter(frames)
+
+        def fetch(deadline):
+            self.assertGreater(deadline, clock())
+            frame = next(remaining)
+            if isinstance(frame, BaseException):
+                raise frame
+            return frame(clock)
+
+        report = shadow.observe(fetch, attempts=len(frames), seconds=3., clock=clock,
+                                wait=clock.wait, cancelled=cancelled)
+        self.assertEqual(set(report), {'status', 'drive_enabled', 'termination', 'counts'})
+        self.assertEqual(report['status'], 'HOLD')
+        self.assertIs(report['drive_enabled'], False)
+        return report
+
+    def test_only_genuine_complete_frames_reach_navigation_without_measurements(self):
+        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS',
+                  'pose': ['private'], 'route': ['private']}
+        unknown = [2.] * 71 + [None]
+        with patch.object(shadow, 'Navigation') as nav:
+            nav.return_value.tick.return_value = result
+            report = self.run_frames([lambda clock: packet(clock, 1, ranges=unknown),
+                                      lambda clock: packet(clock, 2)])
+        nav.assert_called_once_with((7.5, .08, 0.))
+        ticks = nav.return_value.tick.call_args_list
+        self.assertEqual(len(ticks), 1)
+        now, sweep = ticks[0].args
+        self.assertEqual(now, 1.1)
+        self.assertEqual((sweep.sequence, sweep.started, sweep.finished), (2, 1.1-.08, 1.09))
+        self.assertEqual(ticks[0].kwargs, {'measurement': None})
+        self.assertEqual(report['counts'], {'accepted_observations': 1, 'attempts': 2,
+                                            'incomplete': 1, 'missing_sectors': 1,
+                                            'localization_references': 1, 'navigation_matched': 1})
+        self.assertNotIn('private', json.dumps(report))
+
+    def test_out_of_bracket_and_processing_expiry_do_not_count(self):
+        clock = Clock()
+
+        def slow_tick(*args, **kwargs):
+            clock.wait(.23)
+            return {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+
+        def future(c):
+            value = json.loads(packet(c, 1))
+            value['served_at'] += .001
+            return (json.dumps(value) + '\n').encode()
+
+        with patch.object(shadow, 'Navigation') as nav:
+            nav.return_value.tick.side_effect = slow_tick
+            report = self.run_frames([future, lambda c: packet(c, 2)], clock=clock)
+        nav.return_value.tick.assert_called_once()
+        self.assertEqual(report['counts'], {'attempts': 2, 'invalid_timing': 1,
+                                            'stale_after_navigation': 1})
+
+    def test_gap_and_duplicate_reset_and_session_change_terminates(self):
+        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+        frames = [lambda c, i=i: packet(c, i) for i in (1, 1, 2, 4, 5)]
+        frames.extend([lambda c: packet(c, 6, generation='b' * 32), lambda c: packet(c, 7)])
+        with patch.object(shadow, 'Navigation') as nav:
+            nav.return_value.tick.return_value = result
+            report = self.run_frames(frames)
+        self.assertEqual(nav.call_count, 3)
+        self.assertEqual(report['termination'], 'generation_changed')
+        self.assertEqual(report['counts'], {'accepted_observations': 3, 'attempts': 6, 'duplicate': 1,
+                                            'generation_changed': 1, 'navigation_matched': 3,
+                                            'localization_references': 3, 'sequence_gap': 1})
+
+    def test_late_terminal_navigation_fault_never_starts_a_new_session(self):
+        clock = Clock()
+
+        def fault(*args, **kwargs):
+            clock.wait(.23)
+            return {'reason': 'mapping_rejected', 'accepted': False, 'state': 'FAULT_STOP'}
+
+        frames = [lambda c: packet(c, 1), lambda c: packet(c, 2)]
+        with patch.object(shadow, 'Navigation') as nav:
+            nav.return_value.tick.side_effect = fault
+            report = self.run_frames(frames, clock=clock)
+        nav.return_value.tick.assert_called_once()
+        self.assertEqual(report['termination'], 'navigation_stopped')
+        self.assertEqual(report['counts'], {'attempts': 1, 'stale_after_navigation': 1})
+
+    def test_initial_references_do_not_count_as_consecutive_registrations(self):
+        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+        frames = [lambda c, i=i: packet(c, i) for i in (1, 2, 2, 3, 4)]
+        with patch.object(shadow, 'Navigation') as nav:
+            nav.return_value.tick.return_value = result
+            report = self.run_frames(frames)
+        self.assertEqual(report['counts']['localization_references'], 2)
+        self.assertEqual(report['counts']['consecutive_registrations'], 2)
+
+    def test_missing_sectors_on_unique_fresh_gap_are_counted_without_bridging(self):
+        unknown = [2.] * 70 + [None, None]
+        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+        frames = [lambda c: packet(c, 1), lambda c: packet(c, 3, ranges=unknown),
+                  lambda c: packet(c, 3, ranges=unknown), lambda c: packet(c, 4, age=.31, ranges=unknown),
+                  lambda c: packet(c, 4)]
+        with patch.object(shadow, 'Navigation') as nav:
+            nav.return_value.tick.return_value = result
+            report = self.run_frames(frames)
+        self.assertEqual(report['counts']['sequence_gap'], 1)
+        self.assertEqual(report['counts']['duplicate'], 1)
+        self.assertEqual(report['counts']['stale_or_clock'], 1)
+        self.assertEqual(report['counts']['missing_sectors'], 2)
+        self.assertEqual(report['counts']['localization_references'], 2)
+        self.assertNotIn('consecutive_registrations', report['counts'])
+        self.assertEqual([call.args[1].sequence for call in nav.return_value.tick.call_args_list], [1, 4])
+
+    def test_regression_and_profile_change_are_terminal(self):
+        for change, reason in ((lambda c: packet(c, 1), 'sequence_regression'),
+                               (lambda c: packet(c, 3, pose=[8., .08, 0.]), 'profile_changed')):
+            with self.subTest(reason=reason), patch.object(shadow, 'Navigation') as nav:
+                nav.return_value.tick.return_value = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+                report = self.run_frames([lambda c: packet(c, 2), change])
+            self.assertEqual(report['termination'], reason)
+            self.assertEqual(report['counts'][reason], 1)
+            nav.return_value.tick.assert_called_once()
+
+    def test_cancellation_during_navigation_discards_result(self):
+        interrupted = False
+
+        def tick(*args, **kwargs):
+            nonlocal interrupted
+            interrupted = True
+            return {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+
+        with patch.object(shadow, 'Navigation') as nav:
+            nav.return_value.tick.side_effect = tick
+            report = self.run_frames([lambda c: packet(c, 1), lambda c: packet(c, 2)],
+                                     cancelled=lambda: interrupted)
+        self.assertEqual(report['termination'], 'cancelled')
+        self.assertEqual(report['counts'], {'attempts': 1, 'cancelled': 1})
+
+    def test_peer_mismatch_prevents_any_read(self):
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.getsockopt.return_value = shadow.PEER.pack(17, 2000, 2000)
+        with (patch.object(shadow.os, 'geteuid', return_value=1000, create=True),
+              patch.object(shadow.socket, 'SO_PEERCRED', 17, create=True),
+              patch.object(shadow.socket, 'socket', return_value=connection),
+              patch.object(shadow, 'endpoint_identity', return_value=(1, 2, 3, 4)),
+              self.assertRaises(shadow.InvalidEndpoint)):
+            shadow.read_record(Path('/private/sweep.sock'), 1.2, clock=Clock())
+        connection.recv.assert_not_called()
+        connection.send.assert_not_called()
+        connection.sendall.assert_not_called()
+
+    def test_seven_sweep_sector_dropout_latches_navigation_and_breaks_shadow_registration(self):
+        room = ROOMS['lounge']
+        sensor = Sensor(room, 37, 0.)
+        pose = (7.5, .08, 0.)
+        period = .125
+        complete = tuple(sensor.sweep(room.start, sequence, 1. + (sequence - 1) * period)
+                         for sequence in range(1, 13))
+        masked = tuple(
+            replace(sweep, ranges=sweep.ranges[:48] + (math.nan,) + sweep.ranges[49:])
+            if 4 <= sweep.sequence <= 10 else sweep
+            for sweep in complete
+        )
+
+        for frames, dropout in ((complete, False), (masked, True)):
+            with self.subTest(dropout=dropout, path='navigation'):
+                nav = Navigation(pose)
+                for sweep in frames:
+                    result = nav.tick(sweep.finished, sweep, measurement=None)
+                    self.assertFalse(result['drive_enabled'])
+                    self.assertEqual(result['covered_cells'], 0)
+                    if not dropout or sweep.sequence < 4:
+                        self.assertTrue(result['accepted'])
+                        self.assertEqual(result['state'], 'ASSESS')
+                        before = nav.grid.evidence.copy()
+                    else:
+                        self.assertFalse(result['accepted'])
+                        self.assertEqual((result['state'], result['reason']), ('FAULT_STOP', 'incomplete'))
+                        self.assertEqual(result['route'], ())
+                        self.assertTrue((nav.grid.evidence == before).all())
+
+            with self.subTest(dropout=dropout, path='shadow'):
+                clock = Clock()
+                pending = iter(frames)
+
+                def fetch(deadline):
+                    sweep = next(pending)
+                    self.assertEqual(clock(), sweep.finished)
+                    self.assertGreater(deadline, clock())
+                    return (json.dumps({'format': shadow.FORMAT, 'generation': 'a' * 32,
+                                        'served_at': clock(), 'pose': pose, 'sweep': record(sweep)},
+                                       allow_nan=False) + '\n').encode()
+
+                def wait(delay):
+                    self.assertLessEqual(delay, period)
+                    # A modest scheduling delay keeps adjacent capture windows disjoint.
+                    clock.wait(period)
+
+                report = shadow.observe(fetch, attempts=len(frames), seconds=3., clock=clock, wait=wait)
+                expected = {'attempts': 12, 'accepted_observations': 12, 'navigation_matched': 12,
+                            'localization_references': 1, 'consecutive_registrations': 11}
+                if dropout:
+                    expected.update(accepted_observations=5, navigation_matched=5, localization_references=2,
+                                    consecutive_registrations=3, incomplete=7, missing_sectors=7)
+                self.assertEqual(report, {'status': 'HOLD', 'drive_enabled': False,
+                                          'termination': 'acquisition_limit', 'counts': expected})
+
+
+@unittest.skipUnless(os.name == 'posix' and hasattr(socket, 'SO_PEERCRED'),
+                     'Requires POSIX local sockets and Linux peer credentials')
+class SocketTests(unittest.TestCase):
+    def test_private_socket_reads_one_record_and_sends_nothing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp).resolve()
+            directory.chmod(0o700)
+            endpoint = directory / 'sweep.sock'
+            expected = packet(Clock(), 1)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(endpoint))
+                listener.listen()
+                endpoint.chmod(0o600)
+
+                def serve():
+                    with listener.accept()[0] as stream:
+                        stream.settimeout(1)
+                        stream.sendall(expected)
+                        stream.shutdown(socket.SHUT_WR)
+                        return stream.recv(1)
+
+                listener.settimeout(1)
+                with ThreadPoolExecutor() as worker:
+                    future = worker.submit(serve)
+                    self.assertEqual(shadow.read_record(endpoint, time.monotonic() + .5), expected)
+                    self.assertEqual(future.result(timeout=1), b'')
+                endpoint.chmod(0o666)
+                with self.assertRaises(shadow.InvalidEndpoint):
+                    shadow.read_record(endpoint, time.monotonic() + .5)
+                endpoint.chmod(0o600)
+                alias = directory / 'alias.sock'
+                alias.symlink_to(endpoint)
+                with self.assertRaises(shadow.InvalidEndpoint):
+                    shadow.read_record(alias, time.monotonic() + .5)
+
+
+if __name__ == '__main__':
+    unittest.main()
