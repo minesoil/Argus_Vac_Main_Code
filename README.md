@@ -1,5 +1,16 @@
 # Argus Vac · Master code
 
+## Start with a missing scan
+
+In VS Code, open this repository and choose **Argus - Missing scan lesson (offline)** under **Run and Debug**. Or use the two commands below with a Python interpreter that has [NumPy and OpenCV](robot_control/argus_avoidance/requirements-v3.txt).
+
+```sh
+cd robot_control/argus_avoidance
+python -B -m argus_avoidance.scan_lesson --miss 1
+```
+
+At 2.0 s the new direction is empty, but two older requests are still queued. Try `--miss 5` and see why a fresh scan at 3.0 s can arrive too late. Read [the example](robot_control/argus_avoidance/argus_avoidance/scan_lesson.py), [its two tests](robot_control/argus_avoidance/tests/test_scan_lesson.py) and [the supervisor](robot_control/argus_avoidance/argus_avoidance/mission_v2.py) in that order. The exercise runs without a robot.
+
 ## V3.6 navigation experiment · 26 December 2026
 
 [Read the comparison and run a test](robot_control/argus_avoidance/results/2026-12-26-v36/README.md) · [V3.5 baseline](robot_control/argus_avoidance/results/2026-12-23-v35/README.md)
