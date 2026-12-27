@@ -5,8 +5,7 @@ import json
 import math
 from pathlib import Path
 
-from ..v3.shadow import Measurement, unpack
-from ..v3.stationary_capture import FORMAT
+from ..v3.sweep_data import FORMAT, Measurement, unpack
 from .navigation import Navigation
 
 

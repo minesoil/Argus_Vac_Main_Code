@@ -8,9 +8,7 @@ import urllib.request
 
 from argus_avoidance.c1_bridge import BridgeC1Reader
 from argus_avoidance.v3.floor_check import STATE, stationary
-from argus_avoidance.v3.shadow import record, reject
-
-FORMAT = 'argus-stopped-1'
+from argus_avoidance.v3.sweep_data import FORMAT, record, reject
 
 
 def controller():

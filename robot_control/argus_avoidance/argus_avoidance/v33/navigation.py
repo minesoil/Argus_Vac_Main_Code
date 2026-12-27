@@ -1,22 +1,26 @@
 """Offline relative navigation supervisor. Its route is advisory only."""
+from dataclasses import replace
 import math
+from sys import float_info
 
 import cv2
 import numpy as np
 
 from ..v3.fusion import consistent
-from ..v3.mapping import CELL, Footprint, LocalMap, inside, pixel
+from ..v3.mapping import CELL, MID, Footprint, LocalMap, inside, pixel
 from ..v3.planner import Route, plan
-from ..v3.relative import align, binned
-from ..v3.shadow import reject
-from ..v3.travel32 import compose
+from ..v3.relative import align, binned, compose
+from ..v3.sweep_data import Measurement, Sweep, reject
 
 
 TERMINAL = {'FAULT_STOP', 'CANCELLED'}
+MAX_SWEEP_COUNT = 2**63 - 1
+MAP_HALF_EXTENT = MID * CELL
+MAP_DIAGONAL = 2 * MAP_HALF_EXTENT * math.sqrt(2)
 
 
 def finite_number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    return type(value) in (int, float) and -float_info.max <= value <= float_info.max
 
 
 class VerifiedMap(LocalMap):
@@ -47,8 +51,10 @@ class Navigation:
     """
 
     def __init__(self, pose, width=16, radius=.331):
-        if (len(pose) != 3 or not all(map(finite_number, pose))
-                or not finite_number(radius) or radius < .331):
+        if (type(pose) not in (list, tuple) or len(pose) != 3
+                or not all(map(finite_number, pose)) or not -180 <= pose[0] <= 180
+                or any(abs(offset) > MAP_HALF_EXTENT for offset in pose[1:])
+                or not finite_number(radius) or not .331 <= radius <= MAP_DIAGONAL):
             raise ValueError('Invalid sensor pose or planning radius')
         self.sensor = tuple(pose)
         self.radius = radius
@@ -95,9 +101,19 @@ class Navigation:
             return 'poll_deadline'
         if sweep is None:
             return 'missing'
-        if not all(map(finite_number, (sweep.started, sweep.finished))):
+        if not isinstance(sweep, Sweep):
+            return 'incomplete'
+        started, finished = getattr(sweep, 'started', None), getattr(sweep, 'finished', None)
+        if not finite_number(started) or not finite_number(finished):
             return 'invalid_timestamp'
-        if not isinstance(sweep.ranges, (tuple, list)) or not all(map(finite_number, sweep.ranges)):
+        ranges = getattr(sweep, 'ranges', None)
+        if type(ranges) not in (tuple, list) or len(ranges) != 72 or not all(map(finite_number, ranges)):
+            return 'incomplete'
+        sequence = getattr(sweep, 'sequence', None)
+        if type(sequence) is not int or not 0 < sequence <= MAX_SWEEP_COUNT:
+            return 'duplicate_or_reset'
+        nodes = getattr(sweep, 'nodes', None)
+        if type(nodes) is not int or nodes > MAX_SWEEP_COUNT:
             return 'incomplete'
         return reject(sweep, now, self.last, self.finish)
 
@@ -132,18 +148,28 @@ class Navigation:
     def tick(self, now, sweep, *, measurement=None, cancel=False, error=None):
         if self.state in TERMINAL:
             return self.result()
-        if cancel:
+        if cancel is True:
             return self.stop('CANCELLED', 'cancelled')
+        if type(cancel) is not bool:
+            return self.stop('FAULT_STOP', 'invalid_cancel')
+        if error is not None and type(error) is not str:
+            return self.stop('FAULT_STOP', 'invalid_error')
         if error:
             return self.stop('FAULT_STOP', error)
         issue = self.scan_issue(now, sweep)
         if issue:
             return self.stop('FAULT_STOP', issue)
-        if measurement is not None and (
-                type(measurement.stopped) is not bool
-                or not all(map(finite_number, (measurement.metres, measurement.radians)))
-                or abs(measurement.metres) > .10 or abs(measurement.radians) > math.radians(6)):
-            return self.stop('FAULT_STOP', 'invalid_measurement')
+        if measurement is not None:
+            if not isinstance(measurement, Measurement):
+                return self.stop('FAULT_STOP', 'invalid_measurement')
+            metres = getattr(measurement, 'metres', None)
+            radians = getattr(measurement, 'radians', None)
+            if (type(getattr(measurement, 'stopped', None)) is not bool
+                    or not finite_number(metres) or not finite_number(radians)
+                    or abs(metres) > .10 or abs(radians) > math.radians(6)):
+                return self.stop('FAULT_STOP', 'invalid_measurement')
+        if type(sweep.ranges) is list:
+            sweep = replace(sweep, ranges=tuple(sweep.ranges))
         self.last, self.finish, self.last_tick = sweep.sequence, sweep.finished, now
         stationary = (measurement is not None and measurement.stopped
                       and abs(measurement.metres) <= .005

@@ -8,18 +8,11 @@ from statistics import median
 from urllib.error import HTTPError
 
 from .fusion import EndpointMap, consistent
-from .relative import align, binned, cloud
-from .shadow import reject, unpack
-from .stationary_capture import FORMAT, BridgeC1Reader, capture
+from .relative import align, binned, cloud, compose
+from .stationary_capture import BridgeC1Reader, capture
+from .sweep_data import FORMAT, reject, unpack
 
 INTERRUPTED_FORMAT = 'argus-stopped-interrupted-1'
-
-
-def compose(origin, change):
-    x, y, yaw = origin
-    dx, dy, turn = change
-    c, s = math.cos(yaw), math.sin(yaw)
-    return x+c*dx-s*dy, y+s*dx+c*dy, yaw+turn
 
 
 def study_gap_index(item):

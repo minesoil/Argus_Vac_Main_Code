@@ -17,6 +17,13 @@ class Match:
     median_m: float | None = None
 
 
+def compose(origin, change):
+    x, y, yaw = origin
+    dx, dy, turn = change
+    c, s = math.cos(yaw), math.sin(yaw)
+    return x+c*dx-s*dy, y+s*dx+c*dy, yaw+turn
+
+
 def cloud(ranges, degrees, pose):
     """Preserve the C1's clockwise angles and the calibrated sensor offset."""
     front, x, y = pose

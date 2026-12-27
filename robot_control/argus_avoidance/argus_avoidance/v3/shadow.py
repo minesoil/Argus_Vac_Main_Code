@@ -1,7 +1,6 @@
 """Read-only C1 navigation. No serial owner, drive client or start endpoint."""
 import argparse
 from collections import Counter
-from dataclasses import asdict, dataclass
 import json
 import math
 from pathlib import Path
@@ -16,6 +15,7 @@ from ..lidar_v2 import LidarNavigator
 from ..loops_v22 import AttemptHistory, approach_reserve
 from ..mission_v2 import Supervisor
 from .mapping import CELL, pixel
+from .sweep_data import Measurement, record, reject, unpack
 from .tracking import Tracker
 
 # Uncommissioned geometry for diagnostic comparisons only.
@@ -28,27 +28,6 @@ class DisabledDrive:
     def send(self, direction):
         if direction is not None:
             raise PermissionError('Physical drive is disabled')
-
-
-@dataclass(frozen=True)
-class Measurement:
-    """Optional independently measured axle increment for replay tests only."""
-    metres: float
-    radians: float
-    stopped: bool
-
-
-def reject(s, now, last, finish):
-    if s is None:
-        return 'missing'
-    if type(s.sequence) is not int or s.sequence <= last:
-        return 'duplicate_or_reset'
-    if not (finish <= s.started < s.finished <= now and now-s.started <= .30):
-        return 'stale_or_clock'
-    if (type(s.nodes) is not int or s.nodes < 100 or len(s.ranges) != 72
-            or not all(.05 <= r <= 12. for r in s.ranges)):
-        return 'incomplete'
-    return None
 
 
 def inspect_floor(pilot):
@@ -185,21 +164,6 @@ def recovery_probe(reader, last, finish, clock=time.monotonic, sleep=time.sleep)
         if good == 3:
             return 'fresh_again_restart_required'
     return 'still_faulted'
-
-
-def record(sweep):
-    if sweep is None:
-        return None
-    row = asdict(sweep)
-    row['ranges'] = [v if math.isfinite(v) else None for v in sweep.ranges]
-    return row
-
-
-def unpack(row):
-    if row is None:
-        return None
-    return Sweep(row['sequence'], row['started'], row['finished'],
-                 tuple(math.nan if v is None else v for v in row['ranges']), row['nodes'])
 
 
 def run(args, cancelled=lambda: False):
