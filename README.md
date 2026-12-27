@@ -1,5 +1,11 @@
 # Argus Vac · Master code
 
+## 27 December 2026 · Navigation reliability
+
+[V3.7 results and timing](robot_control/argus_avoidance/results/2026-12-27-v37/README.md) · [What happens on a lost scan](robot_control/argus_avoidance/argus_avoidance/scan_lesson.py) · [Input fault study](robot_control/argus_avoidance/argus_avoidance/v3/fault_study.py)
+
+The opt-in landing check removed one prolonged spin in 48 paired simulations. The Orange Pi also took longer than 200 ms on some stationary decisions. Keep the experimental planners offline. The physical controller has separate startup and stopping requirements.
+
 ## Start with a missing scan
 
 In VS Code, open this repository and choose **Argus - Missing scan lesson (offline)** under **Run and Debug**. Or use the two commands below with a Python interpreter that has [NumPy and OpenCV](robot_control/argus_avoidance/requirements-v3.txt).
