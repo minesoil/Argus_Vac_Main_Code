@@ -10,8 +10,33 @@ from .core import Scan
 from .straight_escape import _geometry, analyze, argus_study_outline
 
 
+POINTS_FRONT_DEG = 7.5
+
+
 def number(x):
     return type(x) in (int, float) and -math.inf < x < math.inf
+
+
+def validated_minima(points):
+    """Return the nearest measured range per C1 sector, or a rejection report."""
+    if not isinstance(points, (list, tuple)) or len(points) < 100:
+        return None, {'reason': 'too_few_returns'}
+    bins = [math.inf] * 72
+    for ray in points:
+        if not isinstance(ray, (tuple, list)) or len(ray) != 3:
+            return None, {'reason': 'bad_point'}
+        a, d, q = ray
+        if not (number(a) and 0 <= a < 360 and number(d) and .05 <= d <= 12
+                and type(q) is int and 1 <= q <= 63):
+            return None, {'reason': 'bad_point'}
+        i = int(a // 5)
+        bins[i] = min(bins[i], d)
+    missing = [i for i, d in enumerate(bins) if not math.isfinite(d)]
+    if missing:
+        return None, {'reason': 'missing_bins', 'missing': missing}
+    if min(bins) == 12:
+        return None, {'reason': 'all_at_limit'}
+    return tuple(bins), {}
 
 
 class Replay:
@@ -69,29 +94,14 @@ class Replay:
         if (type(age) is not int or age < 0 or not number(elapsed_ms)
                 or elapsed_ms < 0 or age + .5 + elapsed_ms > 300):
             return dict(report, reason='stale')
-        if packet.get('front') != 7.5:
+        if packet.get('front') != POINTS_FRONT_DEG:
             self.stopped = True
             return dict(report, reason='profile_changed')
-        points = packet.get('points')
-        if not isinstance(points, (list, tuple)) or len(points) < 100:
-            return dict(report, reason='too_few_returns')
-        bins = [math.inf]*72
-        for ray in points:
-            if not isinstance(ray, (tuple, list)) or len(ray) != 3:
-                return dict(report, reason='bad_point')
-            a, d, q = ray
-            if not (number(a) and 0 <= a < 360 and number(d) and .05 <= d <= 12
-                    and type(q) is int and 1 <= q <= 63):
-                return dict(report, reason='bad_point')
-            i = int(a//5)
-            bins[i] = min(bins[i], d)
-        missing = [i for i, d in enumerate(bins) if not math.isfinite(d)]
-        if missing:
-            return dict(report, reason='missing_bins', missing=missing)
-        if min(bins) == 12:
-            return dict(report, reason='all_at_limit')
+        bins, rejection = validated_minima(packet.get('points'))
+        if rejection:
+            return dict(report, **rejection)
         # Relative time at packet receipt. This is replay, not a latency test.
-        scan = Scan(tuple(bins), -math.pi/72, -math.pi/36, .05, 12, 0.,
+        scan = Scan(bins, -math.pi/72, -math.pi/36, .05, 12, 0.,
                     .08, 0., math.radians(packet['front']))
         parts, axle = argus_study_outline(), (-.08, 0.)
         full = analyze(scan, parts, axle, now=(age+.5+elapsed_ms)/1000)
