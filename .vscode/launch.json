@@ -37,6 +37,16 @@
       "args": ["--miss", "1"],
       "console": "integratedTerminal",
       "justMyCode": true
+    },
+    {
+      "name": "Argus: Sector dropout test (offline)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "unittest",
+      "cwd": "${workspaceFolder}/robot_control/argus_avoidance",
+      "args": ["-v", "tests.test_sweep_shadow.ObserverTests.test_seven_sweep_sector_dropout_latches_navigation_and_breaks_shadow_registration"],
+      "console": "integratedTerminal",
+      "justMyCode": true
     }
   ]
 }

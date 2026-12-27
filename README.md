@@ -1,10 +1,18 @@
 # Argus Vac · Master code
 
+[Find an earlier build and its pull request](robot_control/INTEGRATION-HISTORY.md) · [Read the 24 December home handoff](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/navigation-v31/HANDOFF-HOME-2026-12-24.md)
+
+## 28 December 2026 · What the sensors can see
+
+[Run the passive check and read the results](robot_control/argus_avoidance/PASSIVE-CHECKS.md) · [Trace the sector dropout test](robot_control/argus_avoidance/tests/test_sweep_shadow.py)
+
+The Orange Pi check reports incomplete LiDAR sweeps, failed scan matches and camera tracking in separate samples. It cannot send a motor command. For an offline exercise, open **Run and Debug** in VS Code and choose **Argus: Sector dropout test (offline)**. Watch what happens to the map when sector 48 disappears on sweep 4.
+
 ## 27 December 2026 · Navigation reliability
 
 [V3.7 results and timing](robot_control/argus_avoidance/results/2026-12-27-v37/README.md) · [What happens on a lost scan](robot_control/argus_avoidance/argus_avoidance/scan_lesson.py) · [Input fault study](robot_control/argus_avoidance/argus_avoidance/v3/fault_study.py)
 
-The opt-in landing check removed one prolonged spin in 48 paired simulations. The Orange Pi also took longer than 200 ms on some stationary decisions. Keep the experimental planners offline. The physical controller has separate startup and stopping requirements.
+The opt-in landing check removed one prolonged spin in 48 paired simulations. On the Orange Pi, a slow stationary decision initially took 362.77 ms. Three runs after the geometry changes peaked between 190.45 and 191.81 ms in that same case. Those times exclude acquisition and physical braking. The experimental planners remain offline.
 
 ## Start with a missing scan
 
