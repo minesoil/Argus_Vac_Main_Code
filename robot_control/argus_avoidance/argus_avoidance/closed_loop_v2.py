@@ -18,6 +18,7 @@ from .loops_v22 import AttemptHistory, LoopTrail, approach_reserve
 from .oscillation_v2 import HeadingHistory
 from .v3.pilot import Pilot
 from .v3.escape import EscapePilot, RegisteredPilot
+from .v3.landing import LandingPilot
 from .v3.recovery import RecoveryPilot
 from .v3.tracking import Tracker
 
@@ -28,7 +29,7 @@ SUBSTEPS = 5
 PIVOT_TRAVEL = .16*(2*DT) + .16**2/(2*.6) + .03
 END = {'INCOMPLETE', 'TIMEOUT', 'FAULT_STOP', 'CANCELLED', 'COMPLETE'}
 POLICIES = ('baseline', 'memory', 'adaptive', 'wide', 'predictive', 'recovery',
-            'coverage', 'loops', 'v3', 'v31', 'v34', 'v34rank', 'v35', 'v36')
+            'coverage', 'loops', 'v3', 'v31', 'v34', 'v34rank', 'v35', 'v36', 'v37')
 
 
 class RankingTracker(Tracker):
@@ -53,7 +54,7 @@ def run(room, seconds=300, seed=1, noise=.005, angle=90, dropout=(),
     if not 0 < angle <= 180 or seconds <= 0:
         raise ValueError('Invalid trial')
     tracking = policy in ('v31', 'v34rank')
-    escape = policy in ('v35', 'v36')
+    escape = policy in ('v35', 'v36', 'v37')
     registered = tracking or policy == 'v34' or escape
     v3 = registered or policy == 'v3'
     loops = policy == 'loops' or v3
@@ -72,7 +73,8 @@ def run(room, seconds=300, seed=1, noise=.005, angle=90, dropout=(),
     budget = DelayBudget() if delay_aware else None
     if loops:
         pilots = {'v3': Pilot, 'v31': Tracker, 'v34': RegisteredPilot,
-                  'v34rank': RankingTracker, 'v35': EscapePilot, 'v36': RecoveryPilot}
+                  'v34rank': RankingTracker, 'v35': EscapePilot,
+                  'v36': RecoveryPilot, 'v37': LandingPilot}
         trail = pilots[policy](width_cm) if v3 else LoopTrail()
         history = AttemptHistory()
     else:
@@ -136,6 +138,9 @@ def run(room, seconds=300, seed=1, noise=.005, angle=90, dropout=(),
                          right_deg=max(.1, remaining) if turning == 'right' else right,
                          preferred=preferred, pause=pause,
                          selected_only=escape and previous == 'ASSESS')
+        if (policy == 'v37' and previous == 'REORIENT' and state == 'HOLD'
+                and done and trail.fresh and nav.observation.bounds):
+            trail.completed_turn()
         if registered and state == 'STOPPED' and tick == 0:
             # A rejected initial registration cannot generate another start edge.
             state = 'CANCELLED' if cancel_at is not None and now >= cancel_at else 'FAULT_STOP'

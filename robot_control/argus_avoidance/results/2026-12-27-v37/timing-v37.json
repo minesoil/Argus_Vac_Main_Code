@@ -1,0 +1,156 @@
+{
+  "scenario": {
+    "room": "galley-b",
+    "seconds": 300.0,
+    "seed": 73,
+    "stress": "combined",
+    "policy": "v37",
+    "delay_aware": true
+  },
+  "budget_ms": 200.0,
+  "baseline_wall_ms": 23642.078689,
+  "instrumented_wall_ms": 23565.991884,
+  "decisions_and_result_identical": true,
+  "outcome": "TIMEOUT",
+  "simulated_seconds": 301.0,
+  "inclusive_scope": "From the start of observe through the end of LidarNavigator.step.",
+  "failed_exit_scope": "Stationary assessment with a retained or newly detected failed exit.",
+  "groups": {
+    "ordinary": {
+      "observe": {
+        "count": 1456,
+        "total_ms": 4881.686662,
+        "median_ms": 3.328741,
+        "p95_ms": 3.517447,
+        "max_ms": 4.764011,
+        "over_budget": 0
+      },
+      "suggest": {
+        "count": 0,
+        "total_ms": 0.0,
+        "median_ms": null,
+        "p95_ms": null,
+        "max_ms": null,
+        "over_budget": 0
+      },
+      "step": {
+        "count": 1456,
+        "total_ms": 12125.324406,
+        "median_ms": 2.495171,
+        "p95_ms": 36.704235,
+        "max_ms": 46.173925,
+        "over_budget": 0
+      },
+      "inclusive": {
+        "count": 1456,
+        "total_ms": 18139.648748,
+        "median_ms": 7.08958,
+        "p95_ms": 40.388221,
+        "max_ms": 49.859369,
+        "over_budget": 0
+      }
+    },
+    "stationary_assessment": {
+      "observe": {
+        "count": 46,
+        "total_ms": 152.383022,
+        "median_ms": 3.3045335,
+        "p95_ms": 3.415365,
+        "max_ms": 3.587154,
+        "over_budget": 0
+      },
+      "suggest": {
+        "count": 46,
+        "total_ms": 1177.35824,
+        "median_ms": 12.2536055,
+        "p95_ms": 60.869619,
+        "max_ms": 65.615256,
+        "over_budget": 0
+      },
+      "step": {
+        "count": 46,
+        "total_ms": 2556.546462,
+        "median_ms": 45.6452875,
+        "p95_ms": 88.628573,
+        "max_ms": 89.422478,
+        "over_budget": 0
+      },
+      "inclusive": {
+        "count": 46,
+        "total_ms": 3887.411207,
+        "median_ms": 58.8395045,
+        "p95_ms": 150.796673,
+        "max_ms": 158.355391,
+        "over_budget": 0
+      }
+    },
+    "stationary_failed_exit": {
+      "observe": {
+        "count": 4,
+        "total_ms": 13.281131,
+        "median_ms": 3.324366,
+        "p95_ms": 3.339241,
+        "max_ms": 3.339241,
+        "over_budget": 0
+      },
+      "suggest": {
+        "count": 4,
+        "total_ms": 446.073782,
+        "median_ms": 80.7386725,
+        "p95_ms": 272.468537,
+        "max_ms": 272.468537,
+        "over_budget": 1
+      },
+      "step": {
+        "count": 4,
+        "total_ms": 192.21417,
+        "median_ms": 45.6000795,
+        "p95_ms": 86.983598,
+        "max_ms": 86.983598,
+        "over_budget": 0
+      },
+      "inclusive": {
+        "count": 4,
+        "total_ms": 651.66854,
+        "median_ms": 113.75688,
+        "p95_ms": 362.770085,
+        "max_ms": 362.770085,
+        "over_budget": 1
+      }
+    },
+    "all": {
+      "observe": {
+        "count": 1506,
+        "total_ms": 5047.350815,
+        "median_ms": 3.328158,
+        "p95_ms": 3.51453,
+        "max_ms": 4.764011,
+        "over_budget": 0
+      },
+      "suggest": {
+        "count": 50,
+        "total_ms": 1623.432022,
+        "median_ms": 13.0502815,
+        "p95_ms": 65.615256,
+        "max_ms": 272.468537,
+        "over_budget": 1
+      },
+      "step": {
+        "count": 1506,
+        "total_ms": 14874.085038,
+        "median_ms": 2.5046495,
+        "p95_ms": 42.932683,
+        "max_ms": 89.422478,
+        "over_budget": 0
+      },
+      "inclusive": {
+        "count": 1506,
+        "total_ms": 22678.728495,
+        "median_ms": 7.1238505,
+        "p95_ms": 46.947413,
+        "max_ms": 362.770085,
+        "over_budget": 1
+      }
+    }
+  }
+}
