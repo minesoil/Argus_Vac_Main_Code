@@ -1,6 +1,43 @@
 # Argus Vac · Master code
 
-The Orange Pi reads LiDAR scans and plans motion. The ESP32 hosts the phone interface and relays commands. The Arduino Mega drives the wheels.
+## 27 December 2026 · Navigation reliability
+
+[V3.7 results and timing](robot_control/argus_avoidance/results/2026-12-27-v37/README.md) · [What happens on a lost scan](robot_control/argus_avoidance/argus_avoidance/scan_lesson.py) · [Input fault study](robot_control/argus_avoidance/argus_avoidance/v3/fault_study.py)
+
+The opt-in landing check removed one prolonged spin in 48 paired simulations. The Orange Pi also took longer than 200 ms on some stationary decisions. Keep the experimental planners offline. The physical controller has separate startup and stopping requirements.
+
+## Start with a missing scan
+
+In VS Code, open this repository and choose **Argus - Missing scan lesson (offline)** under **Run and Debug**. Or use the two commands below with a Python interpreter that has [NumPy and OpenCV](robot_control/argus_avoidance/requirements-v3.txt).
+
+```sh
+cd robot_control/argus_avoidance
+python -B -m argus_avoidance.scan_lesson --miss 1
+```
+
+At 2.0 s the new direction is empty, but two older requests are still queued. Try `--miss 5` and see why a fresh scan at 3.0 s can arrive too late. Read [the example](robot_control/argus_avoidance/argus_avoidance/scan_lesson.py), [its two tests](robot_control/argus_avoidance/tests/test_scan_lesson.py) and [the supervisor](robot_control/argus_avoidance/argus_avoidance/mission_v2.py) in that order. The exercise runs without a robot.
+
+## V3.6 navigation experiment · 26 December 2026
+
+[Read the comparison and run a test](robot_control/argus_avoidance/results/2026-12-26-v36/README.md) · [V3.5 baseline](robot_control/argus_avoidance/results/2026-12-23-v35/README.md)
+
+V3.6 reached the timer in all 48 simulations. It also produced four prolonged spins, up from two. The planner is opt-in and offline. The installed manual controller and default simulator policy are unchanged.
+
+## V3.3 manual controller · 24 December 2026
+
+[Orange Pi setup and checks](robot_control/argus_avoidance/V33.md) · [Field record](https://github.com/minesoil/Argus.vac-manual/blob/docs/v31-shadow/robot_control/progress/2026-12-24-argus-direct.md)
+
+The Pi hosts the controller on Argus-Direct and sends manual commands to the Mega over USB. The latest handoff reports the camera and controller back online. Physical stopping and automatic obstacle protection remain unverified.
+
+## V3.2 LiDAR validation · 20 December 2026
+
+[Next-session handoff](https://github.com/minesoil/Argus.vac-manual/blob/docs/v31-shadow/robot_control/navigation-v31/HANDOFF-V32.md) · [Technical study and offline replay](robot_control/argus_avoidance/V32-LIDAR.md) · [Earlier stationary diagnostics](robot_control/argus_avoidance/V31-SHADOW.md)
+
+The V3.2 study measured travel from saved LiDAR sweeps. The latest experimental move03 replay estimated 113 mm forward for a reported 150 mm roll. Both follow-ups lost strict tracking. A separate endpoint fit on a lifted placement cannot verify continuous motion. The older phone Roam controller was used during that study. Keep drive power off. No V3.2 floor run has been approved.
+
+### Earlier ESP32 architecture
+
+These links describe the system used before the V3.3 USB cutover.
 
 | Component | Source | Tests |
 | --- | --- | --- |
@@ -48,7 +85,7 @@ The [field report and room coverage proposal](https://github.com/minesoil/Argus.
 
 ## December 17 prototype roadmap
 
-[Canonical V1 build plan, bill of materials and acceptance tests](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/V1-BUILD-PLAN.md). Navigation and physical obstacle-stop validation remain P0. V1 now prioritizes a small reactive coverage controller and verified local clearance over exact corner execution or global SLAM; preserve existing safeguards and rollback, and compare measured coverage. The separate V2 prototype is offline only. The [printable cleaning assembly plan](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/V1-PRINTABLE-VACUUM.md) defers the roller and minimizes purchases. The proposed Pi-hosted website must preserve ESP32 command ownership, session/sequence validation, stop latch and watchdog semantics before a direct Mega cutover. Wi-Fi, camera and remote-access decisions are documented as planned, not implemented. The ESP32 remains the current controller and rollback path.
+[Canonical V1 build plan, bill of materials and acceptance tests](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/V1-BUILD-PLAN.md). Navigation and physical obstacle-stop validation remain P0. V1 now prioritizes a small reactive coverage controller and verified local clearance over exact corner execution or global SLAM; preserve existing safeguards and rollback, and compare measured coverage. The separate V2 prototype is offline only. The [printable cleaning assembly plan](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/V1-PRINTABLE-VACUUM.md) defers the roller and minimizes purchases. The proposed Pi-hosted website must preserve ESP32 command ownership, session/sequence validation, stop latch and watchdog semantics before a direct Mega cutover. Wi-Fi, camera and remote-access decisions are documented as planned, not implemented. This was the original ESP32 migration plan. The V3.3 manual path above supersedes it.
 
 ## Project records
 

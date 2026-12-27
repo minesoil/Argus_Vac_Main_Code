@@ -27,6 +27,16 @@
       ],
       "console": "integratedTerminal",
       "justMyCode": true
+    },
+    {
+      "name": "Argus - Missing scan lesson (offline)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "argus_avoidance.scan_lesson",
+      "cwd": "${workspaceFolder}/robot_control/argus_avoidance",
+      "args": ["--miss", "1"],
+      "console": "integratedTerminal",
+      "justMyCode": true
     }
   ]
 }
