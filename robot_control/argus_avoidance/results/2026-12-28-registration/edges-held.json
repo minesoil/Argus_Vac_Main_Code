@@ -1,0 +1,820 @@
+{
+  "baseline_matches_saved_matrix_and_mirrors": null,
+  "damping": false,
+  "iterations": 12,
+  "matrix_seeds": [
+    13,
+    23,
+    31,
+    43,
+    53,
+    61,
+    73,
+    97
+  ],
+  "mirror_seed": 113,
+  "variants": {
+    "baseline": {
+      "matrix": {
+        "accepted_outside_truth_limit": 0,
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.297821,
+              "p95": 3.860349,
+              "worst": 7.542433
+            },
+            "yaw_error_deg": {
+              "median": 0.04499,
+              "p95": 0.187522,
+              "worst": 0.412726
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 551,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.297821,
+              "p95": 3.860349,
+              "worst": 7.542433
+            },
+            "yaw_error_deg": {
+              "median": 0.04499,
+              "p95": 0.187522,
+              "worst": 0.412726
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.297821,
+            "p95": 3.860349,
+            "worst": 7.542433
+          },
+          "yaw_error_deg": {
+            "median": 0.04499,
+            "p95": 0.187522,
+            "worst": 0.412726
+          }
+        },
+        "false_stationary_movement": 3,
+        "fits": 597,
+        "gained_vs_baseline": 0,
+        "lost_vs_baseline": 0,
+        "masks": {
+          "clouds": 1194,
+          "edge_candidates": 85968,
+          "forward_only": 1315,
+          "orientation_dependent": 2164,
+          "retained_edges": 74168,
+          "reverse_only": 849
+        },
+        "matches": 551,
+        "moving_pairs": 306,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0,
+        "stationary_matches": 265,
+        "stationary_pairs": 291
+      },
+      "mirrors": {
+        "by_room": {
+          "dining": {
+            "asymmetry": 6,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 61,
+              "neither": 20,
+              "original_only": 3,
+              "reflected_only": 3
+            },
+            "rejected": {
+              "original": {
+                "forward:low_overlap": 8,
+                "forward:outside_window": 9,
+                "reverse:reverse_low_overlap": 3,
+                "reverse:reverse_outside_window": 3
+              },
+              "reflected": {
+                "forward:low_overlap": 8,
+                "forward:no_convergence": 1,
+                "forward:outside_window": 8,
+                "reverse:reverse_low_overlap": 3,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 2
+              }
+            }
+          },
+          "doorway": {
+            "asymmetry": 1,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 76,
+              "neither": 10,
+              "original_only": 1,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 7,
+                "reverse:reverse_outside_window": 3
+              },
+              "reflected": {
+                "forward:outside_window": 7,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              }
+            }
+          },
+          "lounge": {
+            "asymmetry": 1,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 72,
+              "neither": 14,
+              "original_only": 1,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 7,
+                "reverse:reverse_outside_window": 7
+              },
+              "reflected": {
+                "forward:outside_window": 9,
+                "reverse:reverse_outside_window": 6
+              }
+            }
+          }
+        },
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.044932,
+              "p95": 3.779547,
+              "worst": 9.239733
+            },
+            "yaw_error_deg": {
+              "median": 0.063908,
+              "p95": 0.234446,
+              "worst": 0.442817
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 426,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.044932,
+              "p95": 3.779547,
+              "worst": 9.239733
+            },
+            "yaw_error_deg": {
+              "median": 0.063908,
+              "p95": 0.234446,
+              "worst": 0.442817
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.044932,
+            "p95": 3.779547,
+            "worst": 9.239733
+          },
+          "yaw_error_deg": {
+            "median": 0.063908,
+            "p95": 0.234446,
+            "worst": 0.442817
+          }
+        },
+        "fits": 522,
+        "gained_vs_baseline": 0,
+        "lost_vs_baseline": 0,
+        "masks": {
+          "clouds": 1044,
+          "edge_candidates": 75168,
+          "forward_only": 969,
+          "orientation_dependent": 1938,
+          "retained_edges": 64669,
+          "reverse_only": 969
+        },
+        "matches": 426,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0
+      }
+    },
+    "residual_ties": {
+      "matrix": {
+        "accepted_outside_truth_limit": 0,
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.287518,
+              "p95": 3.80401,
+              "worst": 7.542433
+            },
+            "yaw_error_deg": {
+              "median": 0.044839,
+              "p95": 0.184907,
+              "worst": 0.412726
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 534,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.280303,
+              "p95": 3.804058,
+              "worst": 7.542433
+            },
+            "yaw_error_deg": {
+              "median": 0.043703,
+              "p95": 0.195234,
+              "worst": 0.413389
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.280303,
+            "p95": 3.802037,
+            "worst": 7.542433
+          },
+          "yaw_error_deg": {
+            "median": 0.043354,
+            "p95": 0.195209,
+            "worst": 0.413389
+          }
+        },
+        "false_stationary_movement": 1,
+        "fits": 597,
+        "gained_vs_baseline": 6,
+        "lost_vs_baseline": 17,
+        "masks": {
+          "clouds": 1194,
+          "edge_candidates": 85968,
+          "forward_only": 1315,
+          "orientation_dependent": 2164,
+          "retained_edges": 74168,
+          "reverse_only": 849
+        },
+        "matches": 540,
+        "moving_pairs": 306,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0,
+        "stationary_matches": 256,
+        "stationary_pairs": 291
+      },
+      "mirrors": {
+        "by_room": {
+          "dining": {
+            "asymmetry": 5,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 61,
+              "neither": 21,
+              "original_only": 1,
+              "reflected_only": 4
+            },
+            "rejected": {
+              "original": {
+                "forward:low_overlap": 8,
+                "forward:no_convergence": 1,
+                "forward:outside_window": 10,
+                "reverse:reverse_low_overlap": 3,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 2
+              },
+              "reflected": {
+                "forward:low_overlap": 8,
+                "forward:no_convergence": 1,
+                "forward:outside_window": 9,
+                "reverse:reverse_low_overlap": 3,
+                "reverse:reverse_outside_window": 1
+              }
+            }
+          },
+          "doorway": {
+            "asymmetry": 0,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 76,
+              "neither": 11,
+              "original_only": 0,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 7,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              },
+              "reflected": {
+                "forward:outside_window": 7,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              }
+            }
+          },
+          "lounge": {
+            "asymmetry": 2,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 71,
+              "neither": 14,
+              "original_only": 1,
+              "reflected_only": 1
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 8,
+                "reverse:reverse_outside_window": 7
+              },
+              "reflected": {
+                "forward:no_convergence": 1,
+                "forward:outside_window": 9,
+                "reverse:reverse_outside_window": 5
+              }
+            }
+          }
+        },
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.043702,
+              "p95": 3.77951,
+              "worst": 9.239733
+            },
+            "yaw_error_deg": {
+              "median": 0.063897,
+              "p95": 0.233522,
+              "worst": 0.442817
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 421,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.036425,
+              "p95": 3.724151,
+              "worst": 9.240035
+            },
+            "yaw_error_deg": {
+              "median": 0.064545,
+              "p95": 0.232362,
+              "worst": 0.442844
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.036814,
+            "p95": 3.715077,
+            "worst": 9.240035
+          },
+          "yaw_error_deg": {
+            "median": 0.064545,
+            "p95": 0.23232,
+            "worst": 0.442844
+          }
+        },
+        "fits": 522,
+        "gained_vs_baseline": 2,
+        "lost_vs_baseline": 5,
+        "masks": {
+          "clouds": 1044,
+          "edge_candidates": 75168,
+          "forward_only": 969,
+          "orientation_dependent": 1938,
+          "retained_edges": 64669,
+          "reverse_only": 969
+        },
+        "matches": 423,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0
+      }
+    },
+    "symmetric_edges": {
+      "matrix": {
+        "accepted_outside_truth_limit": 0,
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.280308,
+              "p95": 3.849281,
+              "worst": 7.542433
+            },
+            "yaw_error_deg": {
+              "median": 0.044714,
+              "p95": 0.184663,
+              "worst": 0.412726
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 542,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.305371,
+              "p95": 3.838001,
+              "worst": 7.741642
+            },
+            "yaw_error_deg": {
+              "median": 0.047402,
+              "p95": 0.197172,
+              "worst": 0.461158
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.309643,
+            "p95": 3.826391,
+            "worst": 7.741642
+          },
+          "yaw_error_deg": {
+            "median": 0.047554,
+            "p95": 0.200405,
+            "worst": 0.461158
+          }
+        },
+        "false_stationary_movement": 3,
+        "fits": 597,
+        "gained_vs_baseline": 9,
+        "lost_vs_baseline": 9,
+        "masks": {
+          "clouds": 1194,
+          "edge_candidates": 85968,
+          "forward_only": 1315,
+          "orientation_dependent": 2164,
+          "retained_edges": 72853,
+          "reverse_only": 849
+        },
+        "matches": 551,
+        "moving_pairs": 306,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0,
+        "stationary_matches": 265,
+        "stationary_pairs": 291
+      },
+      "mirrors": {
+        "by_room": {
+          "dining": {
+            "asymmetry": 3,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 60,
+              "neither": 24,
+              "original_only": 3,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:low_overlap": 8,
+                "forward:outside_window": 7,
+                "reverse:reverse_low_overlap": 4,
+                "reverse:reverse_outside_window": 5
+              },
+              "reflected": {
+                "forward:low_overlap": 8,
+                "forward:no_convergence": 1,
+                "forward:outside_window": 8,
+                "reverse:reverse_low_overlap": 4,
+                "reverse:reverse_no_convergence": 2,
+                "reverse:reverse_outside_window": 4
+              }
+            }
+          },
+          "doorway": {
+            "asymmetry": 1,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 76,
+              "neither": 10,
+              "original_only": 1,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 7,
+                "reverse:reverse_outside_window": 3
+              },
+              "reflected": {
+                "forward:outside_window": 7,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              }
+            }
+          },
+          "lounge": {
+            "asymmetry": 1,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 73,
+              "neither": 13,
+              "original_only": 0,
+              "reflected_only": 1
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 8,
+                "reverse:reverse_outside_window": 6
+              },
+              "reflected": {
+                "forward:outside_window": 9,
+                "reverse:reverse_outside_window": 4
+              }
+            }
+          }
+        },
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.043702,
+              "p95": 3.779559,
+              "worst": 9.239733
+            },
+            "yaw_error_deg": {
+              "median": 0.063015,
+              "p95": 0.233522,
+              "worst": 0.442817
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 421,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.052017,
+              "p95": 3.785854,
+              "worst": 9.239733
+            },
+            "yaw_error_deg": {
+              "median": 0.062775,
+              "p95": 0.255635,
+              "worst": 0.442817
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.052145,
+            "p95": 3.785224,
+            "worst": 9.239733
+          },
+          "yaw_error_deg": {
+            "median": 0.063918,
+            "p95": 0.255494,
+            "worst": 0.442817
+          }
+        },
+        "fits": 522,
+        "gained_vs_baseline": 2,
+        "lost_vs_baseline": 5,
+        "masks": {
+          "clouds": 1044,
+          "edge_candidates": 75168,
+          "forward_only": 969,
+          "orientation_dependent": 1938,
+          "retained_edges": 63700,
+          "reverse_only": 969
+        },
+        "matches": 423,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0
+      }
+    },
+    "symmetric_edges_and_residual_ties": {
+      "matrix": {
+        "accepted_outside_truth_limit": 0,
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.283951,
+              "p95": 3.811994,
+              "worst": 7.542433
+            },
+            "yaw_error_deg": {
+              "median": 0.044953,
+              "p95": 0.184717,
+              "worst": 0.412726
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 525,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.299496,
+              "p95": 3.799235,
+              "worst": 7.741642
+            },
+            "yaw_error_deg": {
+              "median": 0.046718,
+              "p95": 0.198426,
+              "worst": 0.462525
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.30365,
+            "p95": 3.752186,
+            "worst": 7.741642
+          },
+          "yaw_error_deg": {
+            "median": 0.046698,
+            "p95": 0.201983,
+            "worst": 0.462525
+          }
+        },
+        "false_stationary_movement": 1,
+        "fits": 597,
+        "gained_vs_baseline": 14,
+        "lost_vs_baseline": 26,
+        "masks": {
+          "clouds": 1194,
+          "edge_candidates": 85968,
+          "forward_only": 1315,
+          "orientation_dependent": 2164,
+          "retained_edges": 72853,
+          "reverse_only": 849
+        },
+        "matches": 539,
+        "moving_pairs": 306,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0,
+        "stationary_matches": 252,
+        "stationary_pairs": 291
+      },
+      "mirrors": {
+        "by_room": {
+          "dining": {
+            "asymmetry": 0,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 61,
+              "neither": 26,
+              "original_only": 0,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:low_overlap": 8,
+                "forward:no_convergence": 1,
+                "forward:outside_window": 9,
+                "reverse:reverse_low_overlap": 4,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              },
+              "reflected": {
+                "forward:low_overlap": 8,
+                "forward:no_convergence": 1,
+                "forward:outside_window": 9,
+                "reverse:reverse_low_overlap": 4,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              }
+            }
+          },
+          "doorway": {
+            "asymmetry": 0,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 76,
+              "neither": 11,
+              "original_only": 0,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 7,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              },
+              "reflected": {
+                "forward:outside_window": 7,
+                "reverse:reverse_no_convergence": 1,
+                "reverse:reverse_outside_window": 3
+              }
+            }
+          },
+          "lounge": {
+            "asymmetry": 0,
+            "outside": {
+              "original": 0,
+              "reflected": 0
+            },
+            "paired": {
+              "both": 73,
+              "neither": 14,
+              "original_only": 0,
+              "reflected_only": 0
+            },
+            "rejected": {
+              "original": {
+                "forward:outside_window": 9,
+                "reverse:reverse_outside_window": 5
+              },
+              "reflected": {
+                "forward:outside_window": 9,
+                "reverse:reverse_outside_window": 5
+              }
+            }
+          }
+        },
+        "commonly_accepted": {
+          "baseline": {
+            "translation_error_mm": {
+              "median": 1.038701,
+              "p95": 3.779517,
+              "worst": 9.239733
+            },
+            "yaw_error_deg": {
+              "median": 0.062422,
+              "p95": 0.232525,
+              "worst": 0.442817
+            }
+          },
+          "moved_outside_limit": 0,
+          "moved_within_limit": 0,
+          "pairs": 418,
+          "variant": {
+            "translation_error_mm": {
+              "median": 1.035981,
+              "p95": 3.710105,
+              "worst": 9.240035
+            },
+            "yaw_error_deg": {
+              "median": 0.06553,
+              "p95": 0.254212,
+              "worst": 0.442844
+            }
+          }
+        },
+        "errors": {
+          "translation_error_mm": {
+            "median": 1.036115,
+            "p95": 3.710105,
+            "worst": 9.240035
+          },
+          "yaw_error_deg": {
+            "median": 0.06553,
+            "p95": 0.254212,
+            "worst": 0.442844
+          }
+        },
+        "fits": 522,
+        "gained_vs_baseline": 2,
+        "lost_vs_baseline": 8,
+        "masks": {
+          "clouds": 1044,
+          "edge_candidates": 75168,
+          "forward_only": 969,
+          "orientation_dependent": 1938,
+          "retained_edges": 63700,
+          "reverse_only": 969
+        },
+        "matches": 420,
+        "outside_limit_gained_vs_baseline": 0,
+        "outside_limit_lost_vs_baseline": 0
+      }
+    }
+  }
+}

@@ -8,6 +8,8 @@
 
 The experimental fit found more matches when the simulated robot stood still. It lost one match overall in the moving cases. Both fits sometimes reported movement at a standstill. The current navigation fit remains in place.
 
+[Why the mirrored fits differ](robot_control/argus_avoidance/results/2026-12-28-registration/EDGE-STUDY.md) shows how two changes eliminated disagreements in the tested reflections while losing 17 matches overall. A second set of noise samples lost 12.
+
 [Run the passive check and read the results](robot_control/argus_avoidance/PASSIVE-CHECKS.md) · [Trace the sector dropout test](robot_control/argus_avoidance/tests/test_sweep_shadow.py)
 
 The Orange Pi check reports incomplete LiDAR sweeps, failed scan matches and camera tracking in separate samples. It cannot send a motor command. For an offline exercise, open **Run and Debug** in VS Code and choose **Argus: Sector dropout test (offline)**. Watch what happens to the map when sector 48 disappears on sweep 4.
