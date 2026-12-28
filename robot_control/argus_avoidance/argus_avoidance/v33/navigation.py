@@ -23,6 +23,16 @@ def finite_number(value):
     return type(value) in (int, float) and -float_info.max <= value <= float_info.max
 
 
+def valid_measurement(measurement):
+    if not isinstance(measurement, Measurement):
+        return False
+    metres = getattr(measurement, 'metres', None)
+    radians = getattr(measurement, 'radians', None)
+    return (type(getattr(measurement, 'stopped', None)) is bool
+            and finite_number(metres) and finite_number(radians)
+            and abs(metres) <= .10 and abs(radians) <= math.radians(6))
+
+
 class VerifiedMap(LocalMap):
     """Use the existing mapping raster with externally verified registration."""
 
@@ -159,17 +169,11 @@ class Navigation:
         issue = self.scan_issue(now, sweep)
         if issue:
             return self.stop('FAULT_STOP', issue)
-        if measurement is not None:
-            if not isinstance(measurement, Measurement):
-                return self.stop('FAULT_STOP', 'invalid_measurement')
-            metres = getattr(measurement, 'metres', None)
-            radians = getattr(measurement, 'radians', None)
-            if (type(getattr(measurement, 'stopped', None)) is not bool
-                    or not finite_number(metres) or not finite_number(radians)
-                    or abs(metres) > .10 or abs(radians) > math.radians(6)):
-                return self.stop('FAULT_STOP', 'invalid_measurement')
+        if measurement is not None and not valid_measurement(measurement):
+            return self.stop('FAULT_STOP', 'invalid_measurement')
         if type(sweep.ranges) is list:
             sweep = replace(sweep, ranges=tuple(sweep.ranges))
+        consecutive = sweep.sequence == self.last + 1
         self.last, self.finish, self.last_tick = sweep.sequence, sweep.finished, now
         stationary = (measurement is not None and measurement.stopped
                       and abs(measurement.metres) <= .005
@@ -211,7 +215,7 @@ class Navigation:
         self.grid.x, self.grid.y, self.grid.yaw = candidate
         if not self.grid.observe(now, sweep, self.sensor):
             return self.stop('FAULT_STOP', 'mapping_rejected')
-        if (self.previous is not None and not recovering and measurement is not None
+        if (consecutive and self.previous is not None and not recovering and measurement is not None
                 and not measurement.stopped and abs(measurement.metres) > .012
                 and math.dist(self.pose[:2], candidate[:2]) > .012):
             self.mark_coverage(self.pose, candidate)

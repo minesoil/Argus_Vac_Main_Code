@@ -6,29 +6,56 @@ import math
 from pathlib import Path
 
 from ..v3.sweep_data import FORMAT, Measurement, unpack
-from .navigation import Navigation
+from .navigation import MAX_SWEEP_COUNT, Navigation, finite_number, valid_measurement
+
+
+def observation_data(rows, observations):
+    if type(observations) not in (list, tuple) or len(observations) != len(rows):
+        raise ValueError("One independent observation per recorded row is required")
+    measurements = []
+    for index, (item, record) in enumerate(zip(rows, observations), start=1):
+        raw = item.get("sweep") if type(item) is dict else None
+        seq = raw.get("sequence") if type(raw) is dict else None
+        observed = record.get("sequence") if type(record) is dict else None
+        if (type(seq) is not int or type(observed) is not int
+                or not 0 < seq <= MAX_SWEEP_COUNT or observed != seq):
+            raise ValueError(f"Observation sequence differs from recording at row {index}")
+        measurement = Measurement(record.get("metres"), record.get("radians"), record.get("stopped"))
+        if not valid_measurement(measurement):
+            raise ValueError(f"Invalid independent observation at row {index}")
+        measurements.append(measurement)
+    return measurements
+
+
+def read_sweep(raw, index):
+    if raw is None:
+        return None
+    ranges = raw.get("ranges") if type(raw) is dict else None
+    if type(ranges) not in (tuple, list) or any(
+            value is not None and not finite_number(value) for value in ranges):
+        raise ValueError(f"Invalid sweep ranges at row {index}")
+    if not {"sequence", "started", "finished", "nodes"} <= raw.keys():
+        raise ValueError(f"Invalid sweep metadata at row {index}")
+    return unpack(raw)
 
 
 def replay(data, observations=None, reference_mm=None, coverage=None):
-    rows = data["rows"]
-    if data.get("format") != FORMAT or not rows or len(rows) != data["samples"]:
+    rows = data.get("rows") if type(data) is dict else None
+    if (type(rows) not in (list, tuple) or not rows or data.get("format") != FORMAT
+            or type(data.get("samples")) is not int or len(rows) != data["samples"]):
         raise ValueError("Expected a complete stopped capture")
-    if observations is not None and len(observations) != len(rows):
-        raise ValueError("One independent observation per recorded row is required")
+    measurements = observation_data(rows, observations) if observations is not None else None
     nav = Navigation(data["pose"])
     accepted, last, first_issue, gaps, reasons = 0, None, None, Counter(), Counter()
     for i, item in enumerate(rows):
-        sweep = unpack(item.get("sweep"))
+        if type(item) is not dict:
+            raise ValueError(f"Invalid sweep row {i+1}")
+        sweep = read_sweep(item.get("sweep"), i+1)
         if sweep is not None:
             gaps.update(j for j,r in enumerate(sweep.ranges) if not math.isfinite(r))
         if nav.state in ("FAULT_STOP", "CANCELLED"):
             continue
-        measurement = None
-        if observations is not None:
-            record = observations[i]
-            if sweep is None or record["sequence"] != sweep.sequence:
-                raise ValueError("Observation sequence differs from recording")
-            measurement = Measurement(record["metres"], record["radians"], record["stopped"])
+        measurement = measurements[i] if measurements is not None else None
         result = nav.tick(item["now"], sweep, measurement=measurement,
                           cancel=item.get("cancel", False), error=item.get("error"))
         reasons[result["reason"]] += 1
@@ -62,8 +89,13 @@ def main():
     parser.add_argument("--reference-mm", type=float)
     parser.add_argument("--coverage", type=Path)
     args = parser.parse_args()
-    observations = json.loads(args.observations.read_text()) if args.observations else None
-    report = replay(json.loads(args.capture.read_text()), observations, args.reference_mm, args.coverage)
+    try:
+        observations = json.loads(args.observations.read_text()) if args.observations else None
+        if args.observations and observations is None:
+            raise ValueError("Expected an array of independent observations")
+        report = replay(json.loads(args.capture.read_text()), observations, args.reference_mm, args.coverage)
+    except ValueError as error:
+        parser.error(str(error))
     print(json.dumps(report, allow_nan=False, indent=2))
     return 0 if report["state"] == "ASSESS" else 2
 
