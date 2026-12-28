@@ -138,6 +138,17 @@ def format_report(report):
         counts = counts_text(sample.get('counts', {}))
         lines.append(f"{name.capitalize()} ({sample['termination']}) | {counts}")
         lines.append('  ' + sectors_text(sample.get('sweep_continuity', {})))
+        heading = sample.get('heading_sensitivity', {})
+        patterns = heading.get('patterns', {})
+        if patterns:
+            changes = counts_text({
+                'swept corridor': heading['changing_gates'].get('swept_gap', 0),
+                'exit reserve': heading['changing_gates'].get('reserve_end', 0),
+                'start reserve': heading['changing_gates'].get('reserve_start', 0),
+            })
+            lines.append(f"  Heading-sensitive {sum(patterns.values())}/{heading['compared']} | "
+                         f"sampled headings differ {patterns.get('individual_headings', 0)}, "
+                         f"interval alone differs {patterns.get('interval_only', 0)} | gate changes {changes}")
 
     camera = report['camera']
     captures = camera.get('captures', {})

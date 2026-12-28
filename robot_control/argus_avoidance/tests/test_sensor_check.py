@@ -23,6 +23,23 @@ class Reader:
 
 
 class SensorCheckTests(unittest.TestCase):
+    def test_human_hint_and_json_show_aggregate_heading_patterns_and_gates(self):
+        clock = Time()
+        samples = iter([packet(1), packet(2, extra_point=(110, .25, 3)),
+                        packet(3, extra_point=(0, .55, 3))])
+        geometry = point_observer.observe(lambda _: next(samples), attempts=3, seconds=1.,
+                                          clock=clock, wait=clock.advance)
+        report = dict(termination='completed', geometry=geometry, unverified=[],
+                      registration={'termination': 'unavailable'}, camera={'termination': 'unavailable'})
+        summary = sensor_check.format_report(report)
+        self.assertIn('Heading-sensitive 2/3', summary)
+        self.assertIn('sampled headings differ 1, interval alone differs 1', summary)
+        self.assertIn('gate changes swept corridor 1, exit reserve 1, start reserve 0', summary)
+        result = json.loads(json.dumps(report, allow_nan=False))
+        self.assertEqual(result['geometry']['heading_sensitivity']['changing_gates'],
+                         {'reserve_end': 1, 'swept_gap': 1})
+        self.assertNotIn('points', result['geometry']['heading_sensitivity'])
+
     def test_independent_readers_and_dark_camera_aggregate_stay_at_hold(self):
         clock = Time()
         trust = object()

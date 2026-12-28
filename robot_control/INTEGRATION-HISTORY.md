@@ -28,4 +28,6 @@ On 28 December, [9e33b69](https://github.com/minesoil/Argus_Vac_Main_Code/commit
 
 The [sensor guide](argus_avoidance/PASSIVE-CHECKS.md) explains how to repeat the observations. No running controller files or calibration settings were replaced.
 
+The [first portable check](https://github.com/minesoil/Argus_Vac_Main_Code/tree/9ca4726f355903b4997981197f5f77c5af740ac7/robot_control/argus_avoidance) remains available. The [597-pair LiDAR comparison](https://github.com/minesoil/Argus_Vac_Main_Code/blob/ff3bd1a4b99c30e30fb5af193a2278a7bc2bfcf2/robot_control/argus_avoidance/results/2026-12-28-registration/README.md) and [edge-selection study](https://github.com/minesoil/Argus_Vac_Main_Code/blob/50591c9c56e8d7618cea8d2e179100ef5f8ec92a/robot_control/argus_avoidance/results/2026-12-28-registration/EDGE-STUDY.md) explain why the default matcher stayed in place.
+
 [Manual review history](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/INTEGRATION-HISTORY.md) · [Original home handoff](https://github.com/minesoil/Argus.vac-manual/pull/7/changes/532cb7a04753c019237fc4c33837dc17ed95973d) · [Robot setup and checks](argus_avoidance/V33.md)

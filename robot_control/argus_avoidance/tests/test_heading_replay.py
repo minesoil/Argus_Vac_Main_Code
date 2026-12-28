@@ -1,4 +1,7 @@
 import unittest
+from unittest.mock import patch
+
+from argus_avoidance import heading_replay
 from argus_avoidance.heading_replay import Replay
 
 
@@ -29,6 +32,31 @@ class HeadingReplayTests(unittest.TestCase):
             r = self.compare(points=self.points+[obj])
             self.assertFalse(r['sensitive'])
             self.assertEqual(r['conservative'], reason)
+
+    def test_diagnostic_distinguishes_wedge_disagreements_without_changing_report_or_cost(self):
+        replay = Replay()
+        with (patch.object(heading_replay, 'analyze', wraps=heading_replay.analyze) as analyze,
+              patch.object(heading_replay, '_geometry', wraps=heading_replay._geometry) as geometry):
+            result = replay.compare({**self.packet, 'points': self.points + [(110, .25, 3)]}, 20)
+        self.assertEqual(set(result), {'status', 'drive_enabled', 'reason', 'conservative', 'single_angle',
+                                       'sensitive', 'consensus_count', 'consensus_direction',
+                                       'direction_count', 'stable_direction', 'agreement_count',
+                                       'stable_candidate'})
+        analyze.assert_called_once()
+        self.assertEqual(geometry.call_count, 3)
+        self.assertEqual(replay.heading_diagnostics, {
+            'pattern': 'individual_headings', 'changing_gates': ['swept_gap'],
+            'labels': {'interval': result['conservative'], **result['single_angle']},
+        })
+        self.assertIsNone(result['stable_candidate'])
+
+        result = replay.compare({**self.packet, 'sequence': 3, 'points': self.points + [(0, .55, 3)]}, 20)
+        self.assertEqual(len(set(result['single_angle'].values())), 1)
+        self.assertEqual(result['conservative'], 'no_exit_reserve')
+        self.assertEqual(replay.heading_diagnostics['pattern'], 'interval_only')
+        self.assertEqual(replay.heading_diagnostics['changing_gates'], ['reserve_end'])
+        replay.compare({**self.packet, 'sequence': 4, 'points': self.points[5:]}, 20)
+        self.assertIsNone(replay.heading_diagnostics)
 
     def test_unknown_and_limits(self):
         self.assertEqual(self.compare(points=self.points[5:])['missing'], [0])

@@ -57,8 +57,104 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(set(result), {'status', 'drive_enabled', 'termination', 'counts',
                                        'max_agreed_or_classified_age_upper_ms',
                                        'max_receipt_latency_ms', 'max_processing_latency_ms',
-                                       'sweep_continuity'})
+                                       'sweep_continuity', 'heading_sensitivity'})
         return result
+
+    def test_heading_reasons_count_only_eligible_complete_classifications(self):
+        result = self.run_frames([
+            packet(1), packet(2, extra_point=(145, .217, 2)),
+            packet(3, extra_point=(110, .25, 3)), packet(4, extra_point=(0, .55, 3)),
+            packet(5, age_ms=300, extra_point=(110, .25, 3)),
+            packet(6, extra_point=(0, .01, 3)), b'{invalid JSON', packet(7, missing=(48,)),
+            packet(8, range_m=12.), packet(10, extra_point=(110, .25, 3)),
+        ])
+        self.assertEqual(result['counts']['sensitive'], 2)
+        self.assertEqual(result['counts']['blocked'], 1)
+        self.assertNotIn('historical_opportunities', result['counts'])
+        self.assertEqual(result['heading_sensitivity'], {
+            'compared': 4, 'patterns': {'individual_headings': 1, 'interval_only': 1},
+            'changing_gates': {'reserve_end': 1, 'swept_gap': 1},
+            'labels': {
+                '-5.74': {'body_or_margin_conflict': 1, 'ordinary_forward_candidate': 1},
+                '0.0': {'straight_escape_candidate': 1, 'ordinary_forward_candidate': 1},
+                '7.5': {'straight_escape_candidate': 1, 'ordinary_forward_candidate': 1},
+                'interval': {'body_or_margin_conflict': 1, 'no_exit_reserve': 1},
+            },
+        })
+
+    def test_sensitive_classification_expiring_or_cancelled_in_processing_is_not_counted(self):
+        compare = observer.Replay.compare
+        body = packet(1, age_ms=299, extra_point=(110, .25, 3))
+        for interrupt in (False, True):
+            clock = Time()
+            cancellation = False
+
+            def finish_after_veto(replay, frame, elapsed):
+                nonlocal cancellation
+                result = compare(replay, frame, elapsed)
+                if interrupt:
+                    cancellation = True
+                else:
+                    clock.advance(.001)
+                return result
+
+            with (self.subTest(interrupt=interrupt),
+                  patch.object(observer.Replay, 'compare', finish_after_veto)):
+                result = self.run_frames([body], clock=clock, cancelled=lambda: cancellation)
+            self.assertEqual(result['heading_sensitivity'],
+                             {'compared': 0, 'patterns': {}, 'labels': {}, 'changing_gates': {}})
+            self.assertEqual(result['counts'], {'attempts': 1, 'cancelled' if interrupt else 'stale': 1})
+
+    def test_cancellation_after_inspect_discards_comparison_and_opportunity_credit(self):
+        inspect = observer.Observer.inspect
+        for extra_point in ((110, .25, 3), None):
+            cancellation = False
+
+            def inspect_then_cancel(instance, body, *args):
+                nonlocal cancellation
+                outcome = inspect(instance, body, *args)
+                if json.loads(body)['sequence'] == 3:
+                    self.assertEqual(outcome, 'sensitive' if extra_point else 'agreed')
+                    cancellation = True
+                return outcome
+
+            with (self.subTest(extra_point=extra_point),
+                  patch.object(observer.Observer, 'inspect', inspect_then_cancel)):
+                result = self.run_frames([packet(1), packet(2), packet(3, extra_point=extra_point)],
+                                         cancelled=lambda: cancellation)
+            self.assertEqual(result['termination'], 'cancelled')
+            self.assertEqual(result['counts'], {'attempts': 3, 'agreed_frames': 2, 'cancelled': 1})
+            self.assertEqual(result['heading_sensitivity'],
+                             {'compared': 2, 'patterns': {}, 'labels': {}, 'changing_gates': {}})
+
+    def test_one_sensitive_comparison_can_have_two_gate_changes(self):
+        frame = json.loads(packet(1, extra_point=(110, .25, 3)))
+        frame['points'].append((0, .55, 3))
+        body = json.dumps(frame).encode()
+        result = self.run_frames([body])
+        self.assertEqual(result['counts'], {'attempts': 1, 'sensitive': 1})
+        breakdown = result['heading_sensitivity']
+        self.assertEqual(breakdown['compared'], 1)
+        self.assertEqual(breakdown['patterns'], {'individual_headings': 1})
+        self.assertEqual(breakdown['changing_gates'], {'swept_gap': 1, 'reserve_end': 1})
+        self.assertEqual(breakdown['labels']['interval'], {'body_or_margin_conflict': 1})
+
+        inspect = observer.Observer.inspect
+        cancelled = False
+
+        def inspect_then_cancel(instance, *args):
+            nonlocal cancelled
+            status = inspect(instance, *args)
+            self.assertEqual(status, 'sensitive')
+            cancelled = True
+            return status
+
+        with patch.object(observer.Observer, 'inspect', inspect_then_cancel):
+            result = self.run_frames([body], cancelled=lambda: cancelled)
+        self.assertEqual(result['termination'], 'cancelled')
+        self.assertEqual(result['counts'], {'attempts': 1, 'cancelled': 1})
+        self.assertEqual(result['heading_sensitivity'],
+                         {'compared': 0, 'patterns': {}, 'labels': {}, 'changing_gates': {}})
 
     def test_sector_dropout_and_gap_are_independent_of_bad_packets_and_routes(self):
         discard = Mock()

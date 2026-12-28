@@ -47,9 +47,11 @@ class Replay:
         self._count = 0
         self._straight = 0
         self._consensus = 0
+        self.heading_diagnostics = None
 
     def compare(self, packet, elapsed_ms):
         """Filter only the advisory. Never delay a veto or change drive status."""
+        self.heading_diagnostics = None
         previous, count, last = self._route, self._count, self.last
         prior_consensus = self._consensus
         self._consensus = 0
@@ -106,12 +108,26 @@ class Replay:
         parts, axle = argus_study_outline(), (-.08, 0.)
         full = analyze(scan, parts, axle, now=(age+.5+elapsed_ms)/1000)
         # Identical geometry, but no yaw expansion in these counterfactuals.
-        labels = {str(yaw): _geometry(scan, parts, axle, .40, .04,
-                                     math.radians(yaw), math.pi/72).reason
-                  for yaw in (0., 7.5, -5.74)}
+        exact = {str(yaw): _geometry(scan, parts, axle, .40, .04, math.radians(yaw), math.pi/72)
+                 for yaw in (0., 7.5, -5.74)}
+        labels = {heading: result.reason for heading, result in exact.items()}
+        individual = len(set(labels.values())) > 1
+        sensitive = individual or full.reason not in labels.values()
+        if sensitive:
+            # These are the existing geometry decision boundaries. Count flips
+            # even when a higher-priority conflict determines the final label.
+            results = (*exact.values(), full)
+            gates = []
+            for field in ('swept_gap', 'reserve_end', 'reserve_start'):
+                values = [getattr(result, field) for result in results]
+                if all(value is not None for value in values) and len({value <= 1e-9 for value in values}) > 1:
+                    gates.append(field)
+            self.heading_diagnostics = dict(
+                pattern='individual_headings' if individual else 'interval_only',
+                labels={'interval': full.reason, **labels}, changing_gates=gates)
         return dict(report, reason='unverified_geometry_and_heading',
                     conservative=full.reason, single_angle=labels,
-                    sensitive=len(set(labels.values()) | {full.reason}) > 1)
+                    sensitive=sensitive)
 
 
 if __name__ == '__main__':
