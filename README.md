@@ -2,6 +2,10 @@
 
 [Find an earlier build and its pull request](robot_control/INTEGRATION-HISTORY.md) · [Read the 24 December home handoff](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/navigation-v31/HANDOFF-HOME-2026-12-24.md)
 
+## 29 December 2026 · Connect the scanner to navigation
+
+[Check who owns the scanner](robot_control/argus_avoidance/V33.md) before a stationary test. The new launcher passed simulated scanner tests on the Orange Pi. The live precheck found manual control active and left it running. Use the [passive sensor check](robot_control/argus_avoidance/PASSIVE-CHECKS.md) while that service owns the LiDAR.
+
 ## 28 December 2026 · What the sensors can see
 
 [Compare two LiDAR fits on 597 pairs](robot_control/argus_avoidance/results/2026-12-28-registration/README.md) · [Check the mirrored rooms](robot_control/argus_avoidance/results/2026-12-28-registration/run_mirrors.py)

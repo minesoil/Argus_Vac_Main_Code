@@ -159,12 +159,36 @@ def decode_record(body):
     return Frame(generation, served, tuple(pose), unpack(raw))
 
 
+@dataclass(frozen=True)
+class NavigationSample:
+    """A fresh decision awaiting the last cancellation check."""
+    state: str
+    reason: str
+    nodes: int
+    duration: float
+    processing: float
+    age: float
+
+
+def advisory_only(result):
+    """A shadow tick has neither a drive proposal nor verified wheel motion."""
+    return (type(result) is dict and result.get('drive_enabled') is False
+            and 'proposal' in result and result['proposal'] is None
+            and type(result.get('covered_cells')) is int and result['covered_cells'] == 0
+            and type(result.get('reason')) is str
+            and type(result.get('state')) is str
+            and result.get('state') in ('ASSESS', 'HOLD', 'FAULT_STOP', 'CANCELLED')
+            and result.get('accepted') is (result['state'] == 'ASSESS')
+            and (not result['accepted'] or result['reason'] in ('matched', 'reacquired')))
+
+
 class Observer:
     def __init__(self):
         self.nav = self.generation = self.pose = None
         self.last_sequence, self.last_finish = 0, -math.inf
         self.has_reference = self.last_accepted = False
         self.counts = Counter()
+        self.samples = []
 
     def discard(self, reason):
         self.nav = None
@@ -229,6 +253,8 @@ class Observer:
         finished = clock()
         if cancelled():
             return self.discard('cancelled')
+        if not advisory_only(result):
+            return self.discard('navigation_error')
         terminal = result['state'] in ('FAULT_STOP', 'CANCELLED')
         if not finite_number(finished) or finished < started:
             status = self.discard('invalid_timing')
@@ -236,11 +262,17 @@ class Observer:
         if finished >= end or finished - sweep.started > MAX_AGE:
             status = self.discard('stale_after_navigation')
             return 'navigation_stopped' if terminal else status
-        reason = result['reason']
+        return NavigationSample(result['state'], result['reason'], sweep.nodes,
+                                sweep.finished - sweep.started, finished - started,
+                                finished - sweep.started)
+
+    def record(self, sample):
+        self.samples.append(sample)
+        reason = sample.reason
         self.counts['navigation_' + (reason if reason in NAV_REASONS else 'other')] += 1
-        if terminal:
+        if sample.state in ('FAULT_STOP', 'CANCELLED'):
             return 'navigation_stopped'
-        accepted = result['accepted']
+        accepted = sample.state == 'ASSESS'
         if accepted:
             self.counts['accepted_observations'] += 1
             if not self.has_reference:
@@ -253,8 +285,17 @@ class Observer:
 
     def summary(self, termination):
         self.nav = None
+        timing = {}
+        if self.samples:
+            timing = dict(
+                max_sweep_ms=round(1000 * max(s.duration for s in self.samples), 3),
+                max_navigation_ms=round(1000 * max(s.processing for s in self.samples), 3),
+                max_age_after_navigation_ms=round(1000 * max(s.age for s in self.samples), 3),
+                min_nodes=min(s.nodes for s in self.samples),
+                max_nodes=max(s.nodes for s in self.samples),
+            )
         return dict(status='HOLD', drive_enabled=False, termination=termination,
-                    counts=dict(sorted(self.counts.items())))
+                    counts=dict(sorted(self.counts.items())), timing=timing)
 
 
 def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
@@ -295,6 +336,8 @@ def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
                     status = observer.inspect(body, sent, received, end, clock, cancelled)
             if status != 'cancelled' and cancelled():
                 status = observer.discard('cancelled')
+            if isinstance(status, NavigationSample):
+                status = observer.record(status)
             if status in ('cancelled', 'generation_changed', 'invalid_endpoint', 'navigation_error',
                           'navigation_stopped', 'profile_changed', 'sequence_regression'):
                 termination = status

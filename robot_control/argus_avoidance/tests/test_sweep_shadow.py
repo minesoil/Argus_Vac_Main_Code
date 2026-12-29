@@ -29,14 +29,19 @@ class Clock:
         self.now += seconds
 
 
-def packet(clock, sequence, *, generation='a' * 32, pose=None, age=.08, ranges=None):
+def packet(clock, sequence, *, generation='a' * 32, pose=None, age=.08, ranges=None, nodes=360):
     return (json.dumps({
         'format': shadow.FORMAT, 'generation': generation,
         'served_at': clock(), 'pose': [7.5, .08, 0.] if pose is None else pose,
-        'sweep': {'sequence': sequence, 'nodes': 360, 'started': clock() - age,
+        'sweep': {'sequence': sequence, 'nodes': nodes, 'started': clock() - age,
                   'finished': clock() - .01,
                   'ranges': [2.] * 72 if ranges is None else ranges},
     }) + '\n').encode()
+
+
+def matched(**changes):
+    return {'reason': 'matched', 'accepted': True, 'state': 'ASSESS',
+            'proposal': None, 'drive_enabled': False, 'covered_cells': 0, **changes}
 
 
 class ProtocolTests(unittest.TestCase):
@@ -82,14 +87,13 @@ class ObserverTests(unittest.TestCase):
 
         report = shadow.observe(fetch, attempts=len(frames), seconds=3., clock=clock,
                                 wait=clock.wait, cancelled=cancelled)
-        self.assertEqual(set(report), {'status', 'drive_enabled', 'termination', 'counts'})
+        self.assertEqual(set(report), {'status', 'drive_enabled', 'termination', 'counts', 'timing'})
         self.assertEqual(report['status'], 'HOLD')
         self.assertIs(report['drive_enabled'], False)
         return report
 
     def test_only_genuine_complete_frames_reach_navigation_without_measurements(self):
-        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS',
-                  'pose': ['private'], 'route': ['private']}
+        result = matched(pose=['private'], route=['private'])
         unknown = [2.] * 71 + [None]
         with patch.object(shadow, 'Navigation') as nav:
             nav.return_value.tick.return_value = result
@@ -107,12 +111,63 @@ class ObserverTests(unittest.TestCase):
                                             'localization_references': 1, 'navigation_matched': 1})
         self.assertNotIn('private', json.dumps(report))
 
+    def test_timing_uses_native_sweeps_and_preserves_node_counts(self):
+        clock = Clock()
+
+        def tick(_now, sweep, *, measurement):
+            clock.wait(.012 if sweep.sequence == 1 else .007)
+            return matched()
+
+        with patch.object(shadow.Navigation, 'tick', side_effect=tick):
+            report = self.run_frames([lambda c: packet(c, 1),
+                                      lambda c: packet(c, 2, age=.09, nodes=427)],
+                                     clock=clock)
+        self.assertEqual(report['timing'], {
+            'max_sweep_ms': 80., 'max_navigation_ms': 12., 'max_age_after_navigation_ms': 97.,
+            'min_nodes': 360, 'max_nodes': 427,
+        })
+        self.assertEqual(report['counts']['consecutive_registrations'], 1)
+
+    def test_non_advisory_or_malformed_output_ends_session_without_credit(self):
+        results = [matched(drive_enabled=True), matched(drive_enabled=0), matched(proposal=(0, 0)),
+                   matched(covered_cells=1), matched(covered_cells=False), matched(accepted=1),
+                   matched(state='HOLD'), matched(reason=[]), matched(reason='unrecognized'), None]
+        for name in ('drive_enabled', 'proposal', 'covered_cells', 'state', 'reason', 'accepted'):
+            result = matched()
+            del result[name]
+            results.append(result)
+        for result in results:
+            with self.subTest(result=result), patch.object(shadow.Navigation, 'tick', return_value=result):
+                report = self.run_frames([lambda c: packet(c, 1), lambda c: packet(c, 2)])
+                self.assertEqual(report['termination'], 'navigation_error')
+                self.assertEqual(report['counts'], {'attempts': 1, 'navigation_error': 1})
+                self.assertEqual(report['timing'], {})
+
+    def test_cancel_on_return_from_inspection_drops_pending_pair_and_timing(self):
+        inspect = shadow.Observer.inspect
+        cancelled = False
+
+        def cancel_after_second(observer, *args):
+            nonlocal cancelled
+            result = inspect(observer, *args)
+            cancelled = observer.last_sequence == 2
+            return result
+
+        with (patch.object(shadow.Navigation, 'tick', return_value=matched()),
+              patch.object(shadow.Observer, 'inspect', cancel_after_second)):
+            report = self.run_frames([lambda c: packet(c, 1), lambda c: packet(c, 2, age=.09)],
+                                     cancelled=lambda: cancelled)
+        self.assertEqual(report['termination'], 'cancelled')
+        self.assertEqual(report['counts']['accepted_observations'], 1)
+        self.assertNotIn('consecutive_registrations', report['counts'])
+        self.assertEqual(report['timing']['max_age_after_navigation_ms'], 80.)
+
     def test_out_of_bracket_and_processing_expiry_do_not_count(self):
         clock = Clock()
 
         def slow_tick(*args, **kwargs):
             clock.wait(.23)
-            return {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+            return matched()
 
         def future(c):
             value = json.loads(packet(c, 1))
@@ -123,11 +178,12 @@ class ObserverTests(unittest.TestCase):
             nav.return_value.tick.side_effect = slow_tick
             report = self.run_frames([future, lambda c: packet(c, 2)], clock=clock)
         nav.return_value.tick.assert_called_once()
+        self.assertEqual(report['timing'], {})
         self.assertEqual(report['counts'], {'attempts': 2, 'invalid_timing': 1,
                                             'stale_after_navigation': 1})
 
     def test_gap_and_duplicate_reset_and_session_change_terminates(self):
-        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+        result = matched()
         frames = [lambda c, i=i: packet(c, i) for i in (1, 1, 2, 4, 5)]
         frames.extend([lambda c: packet(c, 6, generation='b' * 32), lambda c: packet(c, 7)])
         with patch.object(shadow, 'Navigation') as nav:
@@ -144,7 +200,7 @@ class ObserverTests(unittest.TestCase):
 
         def fault(*args, **kwargs):
             clock.wait(.23)
-            return {'reason': 'mapping_rejected', 'accepted': False, 'state': 'FAULT_STOP'}
+            return matched(reason='mapping_rejected', accepted=False, state='FAULT_STOP')
 
         frames = [lambda c: packet(c, 1), lambda c: packet(c, 2)]
         with patch.object(shadow, 'Navigation') as nav:
@@ -155,7 +211,7 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(report['counts'], {'attempts': 1, 'stale_after_navigation': 1})
 
     def test_initial_references_do_not_count_as_consecutive_registrations(self):
-        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+        result = matched()
         frames = [lambda c, i=i: packet(c, i) for i in (1, 2, 2, 3, 4)]
         with patch.object(shadow, 'Navigation') as nav:
             nav.return_value.tick.return_value = result
@@ -165,7 +221,7 @@ class ObserverTests(unittest.TestCase):
 
     def test_missing_sectors_on_unique_fresh_gap_are_counted_without_bridging(self):
         unknown = [2.] * 70 + [None, None]
-        result = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+        result = matched()
         frames = [lambda c: packet(c, 1), lambda c: packet(c, 3, ranges=unknown),
                   lambda c: packet(c, 3, ranges=unknown), lambda c: packet(c, 4, age=.31, ranges=unknown),
                   lambda c: packet(c, 4)]
@@ -184,7 +240,7 @@ class ObserverTests(unittest.TestCase):
         for change, reason in ((lambda c: packet(c, 1), 'sequence_regression'),
                                (lambda c: packet(c, 3, pose=[8., .08, 0.]), 'profile_changed')):
             with self.subTest(reason=reason), patch.object(shadow, 'Navigation') as nav:
-                nav.return_value.tick.return_value = {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+                nav.return_value.tick.return_value = matched()
                 report = self.run_frames([lambda c: packet(c, 2), change])
             self.assertEqual(report['termination'], reason)
             self.assertEqual(report['counts'][reason], 1)
@@ -196,7 +252,7 @@ class ObserverTests(unittest.TestCase):
         def tick(*args, **kwargs):
             nonlocal interrupted
             interrupted = True
-            return {'reason': 'matched', 'accepted': True, 'state': 'ASSESS'}
+            return matched()
 
         with patch.object(shadow, 'Navigation') as nav:
             nav.return_value.tick.side_effect = tick
@@ -272,8 +328,12 @@ class ObserverTests(unittest.TestCase):
                 if dropout:
                     expected.update(accepted_observations=5, navigation_matched=5, localization_references=2,
                                     consecutive_registrations=3, incomplete=7, missing_sectors=7)
-                self.assertEqual(report, {'status': 'HOLD', 'drive_enabled': False,
-                                          'termination': 'acquisition_limit', 'counts': expected})
+                self.assertEqual(report['timing']['min_nodes'], complete[0].nodes)
+                self.assertEqual(report['timing']['max_navigation_ms'], 0.)
+                self.assertEqual(report['status'], 'HOLD')
+                self.assertIs(report['drive_enabled'], False)
+                self.assertEqual(report['termination'], 'acquisition_limit')
+                self.assertEqual(report['counts'], expected)
 
 
 @unittest.skipUnless(os.name == 'posix' and hasattr(socket, 'SO_PEERCRED'),
