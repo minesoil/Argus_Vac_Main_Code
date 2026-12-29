@@ -81,11 +81,14 @@ It is not a bound on physical stopping time.
 link for status. A board reset behind a still-present adapter can leave that
 snapshot unchanged. Before arming, the separate identity check rejects a
 changed boot or epoch. A Drive acknowledgement at lease expiry cannot
-renew the session. When a fake Stop reply was lost, the target became zero
-even as the last fake motor output stayed nonzero. The controller withheld
-Stop confirmation and refused both a stale Drive and a fresh arm.
+renew the session. In the Python-only test we replaced the motor's Stop
+method with a stub that returned no confirmation and left the output
+unchanged. The controller zeroed its target, withheld Stop confirmation
+and refused both a stale Drive and a fresh arm. The
+[joint test](PAIR-REVIEW.md#when-stop-has-no-reply) below separates a
+lost request from a lost reply.
 
-## Offline verification
+## Offline verification of 635cc2b
 
 - Windows selected 1,085 Python tests. 1,070 passed and 15 platform-specific
   tests skipped. Two browser suites and five C++ host programs passed.
@@ -293,3 +296,79 @@ and a time-limit termination. The [stationary check](argus_avoidance/v33/station
 classified the window as partial. The combined check withheld overlap,
 including the otherwise valid pair in scan 1. These PC tests do not
 establish sensor or USB latency.
+
+## 02:31–02:33 · Can an invalid capture identify a broken picture?
+
+No. A valid 51 ms old JPEG and a malformed 3 ms old JPEG both produced
+`invalid_capture`. Only the second reached the decoder. In both cases
+the next frame became a fresh reference. Their outer grabs were 55 ms
+apart. With a valid middle image at either 3 or 49 ms old, all three
+frames joined and two pairs counted. The test used virtual clocks and
+native generated pictures throughout.
+
+The [header check](argus_avoidance/line_preview.py) can reject stale
+metadata before the decoder runs. The [sampler](argus_avoidance/v33/camera_health.py)
+maps both errors to the same status. This explains why the status
+cannot identify a single cause in aggregate results.
+
+## 03:34–03:36 · Which clock starts the manual request limit?
+
+The [HTTP handler](argus_avoidance/v33/server.py) records when it
+starts processing a request. The [manual controller](argus_avoidance/v33/manual.py)
+checks the elapsed time before the identity lookup. In a fake test
+with a 20 ms lookup, an input admitted at 99 ms returned at 119 ms.
+An input already 101 ms old was refused before the lookup.
+The controller checks a separate 350 ms limit after the operation.
+
+We also tested four nominal ages at ten synthetic clock origins.
+All ten 99.999 ms inputs were admitted. All inputs at 100.001 ms and
+101 ms were refused. At exactly 100.000 ms, three floating-point
+differences rounded below the strict limit. The original test at
+time zero correctly rejected equality for its inputs.
+
+This is a deterministic numerical boundary effect. The counts do
+not estimate a field failure rate. These tests used only a fake motor
+and no Drive requests. Exact equality should be reviewed before
+reusing this gate for autonomous operation. No controller behavior
+or timing policy changed.
+
+## Five hours of synthetic camera input
+
+From 01:29:21 to 06:32:47 Taipei the PC checked **7,200 distinct
+streams** and **719,989 polls** with 324 generated 640 × 480 JPEGs.
+Each stream gave two paired comparisons on adjacent 12-scan intervals.
+They shared the same camera history. All **14,400 comparisons**
+preserved every previous field, including HOLD and disabled drive.
+The combined 24-scan check matched the individual scan statuses and
+total credited pair count. In each 12-scan comparison both known
+synthetic grab times of every definite pair fell within its scan.
+
+| Control | Passed | Inconclusive |
+| --- | ---: | ---: |
+| Clear the reference after a malformed image | 7,178 | 22 |
+| Keep the reference after a duplicate poll | 7,157 | 43 |
+| Flag a repeated crop despite a new timestamp | 7,197 | 3 |
+| **All** | **21,532** | **68** |
+
+A missing input or unsuitable timing made a control inconclusive.
+No stream was replaced. The first pilot stopped on a nonadvancing
+Windows clock. A four-stream pilot passed with a higher-resolution
+PC clock injected for the test. Production timing stayed unchanged.
+
+The full design crossed six source rates, three scene types, four
+interruption patterns, five nominal delivery ages, four synthetic
+clock rates and five scan phases. The source was in memory. There
+were no additional Pi or sensor observations.
+
+| PC elapsed time | Median | 95th percentile | Maximum |
+| --- | ---: | ---: | ---: |
+| Collector return, ms | 2,518.790 | 2,552.352 | 3,007.654 |
+| Added comparison and compact JSON time per 12 scans, ms | 0.5801 | 1.3072 | 13.0324 |
+
+Three streams returned `time_limit` and 7,197 returned
+`acquisition_limit`. Those labels cannot tell us the exact number
+of calls that returned after three seconds. The second row compares
+the two report calculations on identical inputs with alternating
+order. Mean encoded size grew from about 3,324 to 17,340 bytes.
+The timing excludes capture and transmission. These PC results
+cannot replace field measurements or prove a tracking improvement.

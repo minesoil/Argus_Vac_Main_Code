@@ -44,6 +44,14 @@ window 5, scan 3. The scan started at +3.770 ms relative to camera readiness.
 Frame 1 could have arrived between +0.277 and +4.601 ms. Even with a good
 track to frame 2, the first grab could have preceded the scan.
 
+**Could more precise clocks recover the other scans?** With the same
+frames, accepted fits and scan boundaries, exact grab times within the
+recorded bounds could raise the count from 33 to **at most 34 of 48**.
+Of 80 accepted fits, 56 definitely fit a scan and 22 could fit none.
+The two uncertain pairs were frames 1–2 above and window 2 frames
+15–16. The latter might fit scan 6, which already counted. This bound
+does not predict what a different capture schedule would produce.
+
 ## Can two covered scans share one track?
 
 Sometimes. The four candidate windows had 44 boundaries between adjacent
@@ -119,6 +127,12 @@ rates to zero. The installed USB client still predates the tighter reply
 deadline tested separately. A stopped status can also reflect a cached
 acknowledgement.
 
+An [overnight PC study](PAIR-REVIEW.md#five-hours-of-synthetic-camera-input)
+preserved the previous fields in all 14,400 paired comparisons. It also
+left 68 controls inconclusive. The separate manual request tests found
+rounding differences at exactly 100 ms. Review that boundary before
+reusing the check for autonomous operation.
+
 An autonomous run still needs an independently checked distance and turn
 estimate, reliable scan matching and heading, a reviewed control path that
 stops on lost evidence, and supervised verification of obstacle clearance,
@@ -127,6 +141,8 @@ The power switch position could not be verified in software.
 
 **Next measurement.** Under supervision with drive power isolated, use the
 fixed camera to estimate one independently known floor distance left out of
-calibration. Record the error in millimetres, or mark it unknown if the
-endpoints cannot be resolved. This tests scale while Argus stays still.
+calibration. Use two clear endpoints inside the
+[measured patch](FLOOR-CALIBRATION.md). Record the error in millimetres,
+or mark it unknown if either point cannot be located. A correct length
+tests that segment alone. Errors in two directions can cancel.
 Physical Start stays with the operator.
