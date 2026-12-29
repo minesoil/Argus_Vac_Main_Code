@@ -12,10 +12,12 @@ import time
 import uuid
 
 from ..c1 import Sweep
+from ..lidar_hub import C1_PORT
 from .sensors import sweep_packet
 
 
 FORMAT = 'argus-c1-sweep-v1'
+MANUAL_FORMAT = 'argus-c1-manual-v1'
 MAX_RECORD = 4096
 SOCKET_TIMEOUT = .10
 ACCEPT_INTERVAL = .04
@@ -26,7 +28,13 @@ def finite_number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def encode_latest(sweep, pose, generation, now):
+def validate_source_port(source_port):
+    if source_port is not None and (type(source_port) is not str or source_port != C1_PORT):
+        raise ValueError('Expected the commissioned C1 port')
+
+
+def encode_latest(sweep, pose, generation, now, *, source_port=None):
+    validate_source_port(source_port)
     if not isinstance(sweep, Sweep):
         raise ValueError('C1 sweep unavailable')
     if (type(sweep.sequence) is not int or sweep.sequence <= 0
@@ -38,6 +46,8 @@ def encode_latest(sweep, pose, generation, now):
                for value in sweep.ranges):
         raise ValueError('Invalid C1 ranges')
     packet = dict(format=FORMAT, generation=generation, served_at=now, pose=pose)
+    if source_port is not None:
+        packet.update(format=MANUAL_FORMAT, source_port=source_port)
     packet.update(sweep_packet(sweep, now))
     record = json.dumps(packet, allow_nan=False, separators=(',', ':')).encode('utf-8') + b'\n'
     if len(record) > MAX_RECORD:
@@ -54,12 +64,15 @@ def owned_directory(path, uid):
 
 
 class SweepExport:
-    def __init__(self, path, latest, pose, *, clock=time.monotonic):
+    def __init__(self, path, latest, pose, *, clock=time.monotonic, source_port=None):
+        validate_source_port(source_port)
         if len(pose) != 3 or not all(map(finite_number, pose)):
             raise ValueError('Expected a finite C1 pose')
         self.path = Path(path)
         self.latest = latest
         self.pose = tuple(pose)
+        self.source_port = source_port
+        self.control_epoch = None
         self.clock = clock
         self.generation = uuid.uuid4().hex
         self.done = threading.Event()
@@ -116,7 +129,19 @@ class SweepExport:
             if peer_uid != uid:
                 return
             sweep = self.latest()
-            record = encode_latest(sweep, self.pose, self.generation, self.clock())
+            if self.source_port is not None:
+                if type(sweep) is not tuple or len(sweep) != 2:
+                    return
+                sweep, epoch = sweep
+                if type(epoch) is not int or not 0 <= epoch < 2**32:
+                    return
+                # Bind the stream to a single stopped session, even when a
+                # different client reads first after an intervening arm/stop.
+                if self.control_epoch != epoch:
+                    self.generation = uuid.uuid4().hex
+                    self.control_epoch = epoch
+            record = encode_latest(sweep, self.pose, self.generation, self.clock(),
+                                   source_port=self.source_port)
             connection.sendall(record)
         except (OSError, ValueError, OverflowError, struct.error):
             return

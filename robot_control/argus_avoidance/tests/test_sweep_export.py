@@ -100,6 +100,83 @@ class ExportRecordTests(unittest.TestCase):
         listener.assert_not_called()
 
 
+class StoppedExportTests(unittest.TestCase):
+    def setUp(self):
+        self.motor = Mock(confirmed_stop=(5, 1))
+        self.now = 99.
+        self.control = manual.ManualControl(self.motor, clock=lambda: self.now)
+        self.reader = SimpleNamespace(latest=SWEEP)
+        self.latest = manual.stopped_sweep_reader(self.control, self.reader)
+
+    def test_only_stopped_cache_is_accessible_without_motor_io(self):
+        self.assertEqual(self.latest(), (SWEEP, self.control.epoch))
+        for field, value in [('session', 'armed'), ('left', 1), ('right', -1), ('fault', 'USB'),
+                             ('link_lost', True), ('locked', True), ('stop_pending', 1)]:
+            with self.subTest(field=field), patch.object(self.control, field, value):
+                self.assertIsNone(self.latest())
+        self.motor.confirmed_stop = None
+        self.assertIsNone(self.latest())
+        self.assertFalse(self.motor.method_calls)
+
+    def test_cached_revolution_must_start_after_stop_acknowledgement(self):
+        self.assertIsNotNone(self.latest())
+        self.now = 99.8
+        def acknowledge():
+            self.now = 100.
+        self.motor.stop.side_effect = acknowledge
+        self.control.request('/stop', {})
+        self.assertIsNone(self.latest())  # Began after request but before acknowledgement.
+        self.reader.latest = replace(SWEEP, started=100., finished=100.1)
+        self.assertIsNone(self.latest())
+        self.reader.latest = replace(SWEEP, started=100.01, finished=100.11)
+        self.assertEqual(self.latest(), (self.reader.latest, self.control.epoch))
+
+    def test_never_waits_on_control_or_stop(self):
+        for name in ('lock', 'stop_gate'):
+            busy = Mock()
+            busy.acquire.return_value = False
+            with patch.object(self.control, name, busy):
+                self.assertIsNone(self.latest())
+            busy.acquire.assert_called_once_with(blocking=False)
+            busy.release.assert_not_called()
+
+    def test_other_configured_port_never_produces_stationary_records(self):
+        for port in ('another-port', '', True):
+            with self.assertRaises(ValueError):
+                sweep_export.SweepExport(Path('unused'), self.latest, POSE, source_port=port)
+            with self.assertRaises(ValueError):
+                sweep_export.encode_latest(SWEEP, POSE, 'f' * 32, 100., source_port=port)
+
+    def test_one_intervening_arm_stop_changes_generation_for_every_reader(self):
+        export = sweep_export.SweepExport(Path('unused'), self.latest, POSE,
+                                          clock=lambda: 100., source_port=sweep_export.C1_PORT)
+        def poll():
+            client = Mock()
+            client.getsockopt.return_value = sweep_export.PEER.pack(19, 42, 0)
+            with patch.object(socket, 'SO_PEERCRED', 17, create=True):
+                export.send_latest(client, 42)
+            if not client.sendall.called:
+                return None
+            packet = json.loads(client.sendall.call_args.args[0])
+            self.assertEqual(packet['source_port'], sweep_export.C1_PORT)
+            self.assertEqual(packet['format'], 'argus-c1-manual-v1')
+            self.assertNotIn('epoch', packet)
+            return packet['generation']
+        before = poll()
+        self.assertIsNotNone(before)
+        self.control.session = 'armed'
+        self.assertIsNone(poll())
+        self.now = 99.9
+        self.control.request('/stop', {})
+        self.assertIsNone(poll())
+        self.reader.latest = replace(SWEEP, sequence=10, started=99.91, finished=99.999)
+        other_client = poll()
+        self.assertIsNotNone(other_client)
+        self.assertNotEqual(other_client, before)
+        self.assertEqual(poll(), other_client)
+        self.motor.stop.assert_called_once_with()
+
+
 class ManualIntegrationTests(unittest.TestCase):
     def invoke(self, args, *, fails=False, missing=False):
         command = ['manual', '--profile', 'unused.json', '--cert', 'unused.crt', '--key', 'unused.key',
@@ -108,6 +185,7 @@ class ManualIntegrationTests(unittest.TestCase):
         motor.confirmed_stop = (1, 2)
         motor.stopped_identity.return_value = motor.confirmed_stop
         sensors.profile = dict(zip(('front_deg', 'sensor_x', 'sensor_y'), POSE))
+        sensors.profile['lidar'] = sweep_export.C1_PORT
         sensors.reader.latest = SWEEP
         modules = {sweep_export.__name__: None} if missing else {}
         with (patch.object(manual.sys, 'argv', command), patch.object(manual, 'Server', return_value=server),
@@ -118,6 +196,13 @@ class ManualIntegrationTests(unittest.TestCase):
               patch.dict(manual.sys.modules, modules), patch.object(manual.sys, 'stderr') as stderr):
             if fails:
                 export.return_value.start.side_effect = OSError('private path unavailable')
+            def while_serving():
+                if export.called and not fails:
+                    latest = export.call_args.args[1]
+                    start = server.control.stop_confirmed_at + .01
+                    sensors.reader.latest = replace(SWEEP, started=start, finished=start + .1)
+                    self.assertEqual(latest(), (sensors.reader.latest, server.control.epoch))
+            server.serve_forever.side_effect = while_serving
             manual.main()
         if fails or missing:
             self.assertEqual(''.join(call.args[0] for call in stderr.write.call_args_list),
@@ -130,13 +215,25 @@ class ManualIntegrationTests(unittest.TestCase):
         return export
 
     def test_manual_default_creates_no_exporter(self):
-        self.invoke([]).assert_not_called()
+        with patch.dict(os.environ):
+            os.environ.pop('ARGUS_C1_SWEEP_SOCKET', None)
+            self.invoke([]).assert_not_called()
+            os.environ['ARGUS_C1_SWEEP_SOCKET'] = ''
+            self.invoke([]).assert_not_called()
+
+    def test_service_setting_and_explicit_argument_precedence(self):
+        with patch.dict(os.environ, ARGUS_C1_SWEEP_SOCKET='/private/service.sock'):
+            export = self.invoke([])
+            self.assertEqual(export.call_args.args[0], Path('/private/service.sock'))
+            cli = self.invoke(['--sweep-export-socket', '/private/other.sock'])
+            self.assertEqual(cli.call_args.args[0], Path('/private/other.sock'))
 
     def test_explicit_export_receives_only_latest_accessor_and_pose(self):
         export = self.invoke(['--sweep-export-socket', 'requested.sock'])
         path, latest, pose = export.call_args.args
         self.assertEqual(path, Path('requested.sock'))
-        self.assertIs(latest(), SWEEP)
+        self.assertIsNone(latest())  # Shut down and locked.
+        self.assertEqual(export.call_args.kwargs['source_port'], sweep_export.C1_PORT)
         self.assertEqual(pose, POSE)
         export.return_value.start.assert_called_once_with()
         export.return_value.close.assert_called_once_with()

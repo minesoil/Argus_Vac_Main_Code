@@ -77,6 +77,8 @@ class ManualControl:
         self.stop_gate = threading.Lock()
         self.stop_pending = 0
         self.last_stop = float("-inf")
+        # The initial Stop handshake completes before this control is created.
+        self.stop_confirmed_at = self.clock()
         self.epoch = secrets.randbits(32)
         self.session = None
         self.seq = self.left = self.right = 0
@@ -100,6 +102,7 @@ class ManualControl:
             self.motor.stop()
             if self.motor.confirmed_stop is None:
                 raise OSError("Stop not confirmed")
+            self.stop_confirmed_at = self.clock()
         except Exception:
             if not self.link_lost:
                 self.fault = "Stop unconfirmed. Check Mega connection."
@@ -256,6 +259,31 @@ class ManualControl:
             return self._state()
 
 
+def stopped_sweep_reader(control, reader):
+    """Read the immutable cache only while the cached manual stop is confirmed."""
+    def latest():
+        if not control.lock.acquire(blocking=False):
+            return None
+        try:
+            if (control.session is not None or control.left != 0
+                    or control.right != 0 or control.fault or control.link_lost
+                    or control.locked or control.motor.confirmed_stop is None):
+                return None
+            if not control.stop_gate.acquire(blocking=False):
+                return None
+            try:
+                sweep = reader.latest
+                if control.stop_pending or sweep is None or sweep.started <= control.stop_confirmed_at:
+                    return None
+                return sweep, control.epoch
+            finally:
+                control.stop_gate.release()
+        finally:
+            control.lock.release()
+
+    return latest
+
+
 DIRECT_CLIENTS = {"10.42.0.1"} | {f"10.42.0.{i}" for i in range(20, 91)}
 
 
@@ -327,7 +355,9 @@ def main():
     parser.add_argument("--token-file", help=argparse.SUPPRESS)  # Older systemd units
     parser.add_argument("--mega", required=True)
     parser.add_argument("--allow-development", action="store_true")
-    parser.add_argument("--sweep-export-socket", type=Path, help="Optional private local C1 sweep socket")
+    parser.add_argument("--sweep-export-socket", type=Path,
+                        default=os.environ.get("ARGUS_C1_SWEEP_SOCKET") or None,
+                        help="Optional private local C1 sweep socket (default: ARGUS_C1_SWEEP_SOCKET)")
     args = parser.parse_args()
     done = threading.Event()
     server = motor = sensors = sweep_export = None
@@ -354,7 +384,13 @@ def main():
                 from .sweep_export import SweepExport
 
                 pose = tuple(sensors.profile.get(key) for key in ("front_deg", "sensor_x", "sensor_y"))
-                sweep_export = SweepExport(args.sweep_export_socket, lambda: sensors.reader.latest, pose)
+                source_port = sensors.profile.get("lidar")
+                if source_port is None:
+                    raise ValueError("Missing C1 port")
+                sweep_export = SweepExport(
+                    args.sweep_export_socket, stopped_sweep_reader(control, sensors.reader), pose,
+                    source_port=source_port,
+                )
                 sweep_export.start()
             except (ImportError, OSError, ValueError, OverflowError, RuntimeError):
                 print("Argus sweep export unavailable", file=sys.stderr)

@@ -1,0 +1,227 @@
+"""Isolated manual33 sharing tests. No controller, scanner or service is opened."""
+
+import io
+import json
+import os
+from pathlib import Path
+import socket
+from subprocess import CompletedProcess, TimeoutExpired
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+
+from argus_avoidance.v33 import stationary_shadow as launcher, sweep_shadow as observer
+from argus_avoidance.v33.sweep_export import SweepExport
+from tests.test_sweep_shadow import Clock, packet as generic_packet, matched
+from tools.rehearse_sweep_socket import PROFILE, SyntheticCache
+
+
+ENDPOINT = Path('/run/argus-manual33/c1.sock')
+PROFILE_FILE = Path('private.json')
+
+
+def packet(clock, sequence, *, source_port=launcher.C1_PORT, **kwargs):
+    row = json.loads(generic_packet(clock, sequence, **kwargs))
+    row.update(format=observer.MANUAL_FORMAT, source_port=source_port)
+    return (json.dumps(row) + '\n').encode()
+
+
+class SharedTests(unittest.TestCase):
+    def setUp(self):
+        def stub(target, name, *args, **kwargs):
+            guard = patch.object(target, name, *args, **kwargs)
+            self.addCleanup(guard.stop)
+            return guard.start()
+
+        for name in ('C1Reader', 'SweepExport', 'services_inactive'):
+            stub(launcher, name, side_effect=AssertionError('Unexpected direct scanner path'))
+        self.command = stub(launcher.subprocess, 'run', side_effect=AssertionError('Live operation'))
+        self.pose = stub(launcher, 'read_pose', return_value=PROFILE)
+        self.identity = stub(launcher, 'endpoint_identity', return_value=(1, 2, 3, 4))
+        stub(os, 'geteuid', return_value=1000, create=True)
+        stub(socket, 'SO_PEERCRED', 17, create=True)
+        stub(socket, 'AF_UNIX', getattr(socket, 'AF_UNIX', 1), create=True)
+
+    def test_load_and_active_checks_reject_ambiguous_state(self):
+        active = 'MainPID=17\nActiveState=active\nLoadState=loaded\n'
+        inactive = 'LoadState=loaded\nActiveState=inactive\n'
+        def result(s):
+            return CompletedProcess([], 0, s)
+        self.command.side_effect = [result(active), result(inactive)]
+        self.assertEqual(launcher.manual_service_pid(), 17)
+        for call, service in zip(self.command.call_args_list, launcher.SERVICES):
+            self.assertEqual(call.args[0][:2], ['systemctl', 'show'])
+            self.assertEqual(call.args[0][-1], service)
+            self.assertTrue(call.kwargs['check'])
+        for wrong in ('', '0', '17.0', '1 7', '-17', '2147483648', '17\nMainPID=17'):
+            self.command.side_effect = [result(active.replace('17', wrong)), result(inactive)]
+            self.assertIsNone(launcher.manual_service_pid())
+        for manual, bridge in [(inactive, inactive), (active, active),
+                               (active, inactive.replace('inactive', 'activating')),
+                               (active.replace('loaded', 'not-found'), inactive),
+                               (active, inactive + 'MainPID=0\n')]:
+            self.command.side_effect = [result(manual), result(bridge)]
+            self.assertIsNone(launcher.manual_service_pid())
+        self.command.side_effect = TimeoutExpired('systemctl', 2)
+        self.assertIsNone(launcher.manual_service_pid())
+
+    def test_cli_default_precheck_does_not_connect(self):
+        argv = ['stationary_shadow', '--profile', str(PROFILE_FILE), '--manual-socket', str(ENDPOINT)]
+        with (patch.object(launcher, 'manual_service_pid', return_value=17),
+              patch.object(launcher, 'read_record') as read, patch.object(sys, 'argv', argv),
+              patch.object(sys, 'stdout', new_callable=io.StringIO) as output):
+            self.assertEqual(launcher.main(), 0)
+            self.assertEqual(json.loads(output.getvalue()), launcher.hold('precheck_only'))
+            self.identity.assert_called_once_with(ENDPOINT, 1000)
+            for value in (1, 'yes', None):
+                self.assertEqual(self.shared(value), launcher.hold('precheck_only'))
+            read.assert_not_called()
+
+    def shared(self, read_cache=True, **opts):
+        return launcher.run(PROFILE_FILE, manual_socket=ENDPOINT, read_cache=read_cache, **opts)
+
+    def test_mixed_source_options_are_rejected_before_any_io(self):
+        with patch.object(launcher, 'read_record') as read:
+            for opts in (dict(read_cache=True), dict(manual_socket=ENDPOINT, confirmed=True)):
+                self.assertEqual(launcher.run(PROFILE_FILE, **opts),
+                                 launcher.hold('incompatible_source_options'))
+            self.pose.assert_not_called()
+            read.assert_not_called()
+
+    def test_refusals_never_fall_back_to_the_scanner(self):
+        with (patch.object(launcher, 'manual_service_pid', return_value=None) as pid,
+              patch.object(launcher, 'read_record') as read):
+            self.assertEqual(self.shared(), launcher.hold('services_not_verified_manual_socket'))
+            pid.return_value = 17
+            self.assertEqual(self.shared(cancelled=lambda: True), launcher.hold('cancelled'))
+            self.identity.side_effect = FileNotFoundError
+            self.assertEqual(self.shared(), launcher.hold('invalid_endpoint'))
+            self.pose.side_effect = ValueError
+            self.assertEqual(self.shared(), launcher.hold('invalid_private_profile'))
+            read.assert_not_called()
+
+    def test_same_user_wrong_service_never_receives_data(self):
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.getsockopt.return_value = observer.PEER.pack(99, 1000, 1000)
+        with (patch.object(socket, 'socket', return_value=client),
+              patch.object(observer, 'endpoint_identity', return_value=(1, 2, 3, 4)),
+              patch.object(launcher, 'manual_service_pid', return_value=17)):
+            self.assertEqual(self.shared()['reason'], 'invalid_endpoint')
+        client.recv.assert_not_called()
+        client.send.assert_not_called()
+        client.sendall.assert_not_called()
+
+    def observe(self, source, *, pids=(17, 17), cancel=lambda: False):
+        clock = Clock()
+        def read(path, deadline, *, expected_pid):
+            self.assertEqual((path, expected_pid), (ENDPOINT, 17))
+            if deadline <= clock():
+                raise TimeoutError
+            return source(clock)
+        def observe(*args, **opts):
+            return observer.observe(*args, clock=clock, wait=clock.wait, **opts)
+        with (patch.object(launcher, 'manual_service_pid', side_effect=pids),
+              patch.object(launcher, 'read_record', side_effect=read),
+              patch.object(launcher, 'observe', observe),
+              patch.object(launcher.time, 'monotonic', clock), patch.object(launcher.time, 'sleep', clock.wait),
+              patch.object(observer, 'Navigation') as nav):
+            nav.return_value.tick.return_value = matched()
+            result = self.shared(cancelled=cancel)
+            for call in nav.return_value.tick.call_args_list:
+                self.assertEqual(call.kwargs, {'measurement': None})
+            self.assertEqual(result['status'], 'HOLD')
+            self.assertIs(result['drive_enabled'], False)
+            return result
+
+    def test_realistic_125ms_cache_only_credits_new_revolutions(self):
+        calls = []
+        def fetch(clock):
+            index = int((clock() - 1.) / .125)
+            calls.append(index)
+            row = json.loads(packet(clock, index + 1))
+            row['sweep'].update(started=.89 + index * .125, finished=1. + index * .125)
+            return (json.dumps(row) + '\n').encode()
+        result = self.observe(fetch)
+        self.assertGreater(len(calls), 12)
+        self.assertEqual(result['reason'], 'stationary_observations')
+        self.assertEqual(result['counts']['localization_references'], 1)
+        self.assertEqual(result['counts']['consecutive_registrations'], 11)
+        self.assertEqual(result['timing']['max_sweep_ms'], 110.)
+
+    def test_clean_counts_invalidated_by_restart_bridge_or_socket_replacement(self):
+        def fresh():
+            numbers = iter(range(1, 13))
+            return lambda c: packet(c, next(numbers))
+        for pid, reason in [(18, 'manual_service_restarted'), (None, 'services_not_verified_manual_socket')]:
+            result = self.observe(fresh(), pids=(17, pid))
+            self.assertEqual(result['counts']['consecutive_registrations'], 11)
+            self.assertEqual(result['reason'], reason)
+        self.identity.side_effect = [(1, 2, 3, 4), (1, 2, 3, 5)]
+        self.assertEqual(self.observe(fresh())['reason'], 'invalid_endpoint')
+
+    def test_never_skips_bad_or_inconsistent_data_to_find_a_match(self):
+        for reason, bad in [
+            ('profile_changed', lambda c: packet(c, 2, pose=[0., 0., 0.])),
+            ('generation_changed', lambda c: packet(c, 2, generation='b' * 32)),
+            ('invalid_packet', lambda c: b'broken\n'),
+            ('invalid_packet', lambda c: generic_packet(c, 2)),
+            ('invalid_packet', lambda c: packet(c, 2, source_port='other')),
+            ('invalid_packet', lambda c: packet(c, 2, source_port=None)),
+            ('unavailable', lambda c: b''),
+            ('sequence_gap', lambda c: packet(c, 3)),
+            ('duplicate', lambda c: packet(c, 1, nodes=404)),
+            ('incomplete', lambda c: packet(c, 2, ranges=[None] + [2.] * 71)),
+            ('stale_or_clock', lambda c: packet(c, 2, age=.4)),
+        ]:
+            with self.subTest(reason=reason):
+                frames = iter([lambda c: packet(c, 1), bad])
+                result = self.observe(lambda c: next(frames)(c))
+                self.assertEqual(result['reason'], reason)
+                self.assertEqual(result['counts']['attempts'], 2)
+        result = self.observe(lambda c: packet(c, 1, pose=[0., 0., 0.]))
+        self.assertEqual(result['reason'], 'profile_changed')
+        self.assertFalse(result['timing'])
+
+    def test_frozen_revolution_times_out_even_as_server_refreshes_timestamp(self):
+        first = json.loads(packet(Clock(), 1, age=.04))
+        def fetch(c):
+            first['served_at'] = c()
+            return (json.dumps(first) + '\n').encode()
+        result = self.observe(fetch)
+        self.assertEqual(result['reason'], 'socket_timeout')
+        self.assertEqual(result['counts']['attempts'], 2)
+
+
+@unittest.skipUnless(hasattr(socket, 'SO_PEERCRED') and hasattr(os, 'O_PATH'), 'Linux private socket')
+class LocalServiceTest(unittest.TestCase):
+    def test_cached_scans_cross_real_private_socket_and_pid_check(self):
+        cache = SyntheticCache('baseline')
+        cache.acquire()
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            endpoint = directory / 'c1.sock'
+            profile = directory / 'profile.json'
+            profile.write_text(json.dumps(dict(lidar=launcher.C1_PORT, front_deg=PROFILE[0],
+                                               sensor_x=PROFILE[1], sensor_y=PROFILE[2])))
+            profile.chmod(0o600)
+            export = SweepExport(endpoint, lambda: (cache.latest, 42), PROFILE, source_port=launcher.C1_PORT)
+            export.start()
+            try:
+                with self.assertRaises(observer.InvalidEndpoint):
+                    observer.read_record(endpoint, time.monotonic() + .5, expected_pid=os.getpid() + 1)
+                def observe(*args, **opts):
+                    return observer.observe(*args, wait=cache.wait_then_acquire, **opts)
+                with (patch.object(launcher, 'manual_service_pid', return_value=os.getpid()),
+                      patch.object(launcher, 'C1Reader', side_effect=AssertionError('Unexpected serial')),
+                      patch.object(launcher, 'observe', observe)):
+                    result = launcher.run(profile, manual_socket=endpoint, read_cache=True)
+                self.assertEqual(result['reason'], 'stationary_observations', result)
+                self.assertEqual(result['counts']['consecutive_registrations'], 11)
+                self.assertIs(result['drive_enabled'], False)
+                self.assertTrue(endpoint.is_socket())
+            finally:
+                export.close()
+            self.assertFalse(endpoint.exists())

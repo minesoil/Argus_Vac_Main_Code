@@ -17,7 +17,10 @@ from ..c1 import C1Reader
 from ..lidar_hub import C1_PORT
 from .navigation import MAP_HALF_EXTENT, finite_number
 from .sweep_export import SweepExport
-from .sweep_shadow import observe, read_record, reject_constant, unique_fields
+from .sweep_shadow import (
+    MAX_AGE, InvalidEndpoint, InvalidPacket, decode_record, endpoint_identity,
+    observe, read_record, reject_constant, remaining_time, unique_fields,
+)
 
 
 SERVICES = ('argus-manual33.service', 'argus-bridge.service')
@@ -53,20 +56,43 @@ def read_pose(path):
     return pose
 
 
+def service_properties(service, *properties):
+    try:
+        result = subprocess.run(
+            ['systemctl', 'show', *(f'--property={key}' for key in properties), service],
+            capture_output=True, text=True, timeout=2, check=True,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    values = {}
+    for line in result.stdout.splitlines():
+        key, separator, value = line.partition('=')
+        if not separator or key not in properties or key in values:
+            return {}
+        values[key] = value
+    return values if values.keys() == set(properties) else {}
+
+
+def service_inactive(service):
+    return service_properties(service, 'LoadState', 'ActiveState') == {
+        'LoadState': 'loaded', 'ActiveState': 'inactive',
+    }
+
+
 def services_inactive():
-    expected = {'LoadState=loaded', 'ActiveState=inactive'}
-    for service in SERVICES:
-        try:
-            result = subprocess.run(
-                ['systemctl', 'show', '--property=LoadState', '--property=ActiveState', service],
-                capture_output=True, text=True, timeout=2, check=True,
-            )
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return False
-        lines = result.stdout.splitlines()
-        if len(lines) != len(expected) or set(lines) != expected:
-            return False
-    return True
+    return all(map(service_inactive, SERVICES))
+
+
+def manual_service_pid():
+    manual, bridge = SERVICES
+    values = service_properties(manual, 'LoadState', 'ActiveState', 'MainPID')
+    if values.get('LoadState') != 'loaded' or values.get('ActiveState') != 'active':
+        return None
+    pid = values['MainPID']
+    if (not pid.isascii() or not pid.isdecimal() or len(pid) > 10
+            or not 0 < int(pid) <= 2**31 - 1 or not service_inactive(bridge)):
+        return None
+    return int(pid)
 
 
 def hold(reason, **details):
@@ -134,14 +160,20 @@ def observe_reader(reader, pose, cancelled):
             cancelled=lambda: cancelled() or reader_failed(reader),
         )
     still_inactive = services_inactive()
-    termination = report['termination']
     if cancelled():
         reason = 'cancelled'
     elif reader_failed(reader):
         reason = 'c1_reader_error'
     elif not still_inactive:
         reason = 'services_not_verified_inactive'
-    elif termination not in ('acquisition_limit', 'time_limit'):
+    else:
+        reason = observation_reason(report)
+    return dict(report, reason=reason)
+
+
+def observation_reason(report):
+    termination = report['termination']
+    if termination not in ('acquisition_limit', 'time_limit'):
         reason = termination
     elif termination != 'acquisition_limit' or report['counts'] != {
             'attempts': SWEEP_ATTEMPTS,
@@ -152,14 +184,86 @@ def observe_reader(reader, pose, cancelled):
         reason = 'partial_observations'
     else:
         reason = 'stationary_observations'
+    return reason
+
+
+def observe_manual_socket(path, pid, pose, cancelled):
+    previous = None
+
+    def fetch(deadline):
+        nonlocal previous
+        while not cancelled():
+            sent = time.monotonic()
+            body = read_record(path, deadline, expected_pid=pid)
+            received = time.monotonic()
+            if not body:
+                return body
+            frame = decode_record(body)
+            sweep = frame.sweep
+            if frame.source_port != C1_PORT or not sent <= frame.served_at <= received:
+                raise InvalidPacket
+            # Retry only an identical cached revolution with valid, fresh timing.
+            # All other records go straight to the observer for validation.
+            if not (previous is not None and frame.generation == previous.generation
+                    and frame.pose == previous.pose and sweep == previous.sweep
+                    and previous.served_at <= frame.served_at
+                    and 0 <= sweep.started < sweep.finished <= frame.served_at
+                    and received - sweep.started <= MAX_AGE):
+                previous = frame
+                return body
+            previous = frame
+            time.sleep(min(.002, remaining_time(deadline, time.monotonic)))
+        return b''
+
+    return observe(fetch, attempts=SWEEP_ATTEMPTS, seconds=3., cancelled=cancelled,
+                   expected_pose=pose, stop_on_failure=True)
+
+
+def run_manual_socket(path, pose, read_cache, cancelled):
+    pid = manual_service_pid()
+    if pid is None:
+        return hold('services_not_verified_manual_socket')
+    if not all((hasattr(os, 'geteuid'), hasattr(socket, 'AF_UNIX'), hasattr(socket, 'SO_PEERCRED'))):
+        return hold('unsupported_private_socket_platform')
+    uid = os.geteuid()
+    try:
+        identity = endpoint_identity(path, uid)
+    except (OSError, InvalidEndpoint):
+        return hold('invalid_endpoint')
+    if cancelled():
+        return hold('cancelled')
+    if read_cache is not True:
+        return hold('precheck_only')
+
+    report = observe_manual_socket(path, pid, pose, cancelled)
+    current_pid = manual_service_pid()
+    if cancelled():
+        reason = 'cancelled'
+    elif current_pid is None:
+        reason = 'services_not_verified_manual_socket'
+    elif current_pid != pid:
+        reason = 'manual_service_restarted'
+    else:
+        try:
+            unchanged = endpoint_identity(path, uid) == identity
+        except (OSError, InvalidEndpoint):
+            unchanged = False
+        reason = observation_reason(report) if unchanged else 'invalid_endpoint'
     return dict(report, reason=reason)
 
 
-def run(path, confirmed=False, *, cancelled=lambda: False):
+def run(path, confirmed=False, *, manual_socket=None, read_cache=False, cancelled=lambda: False):
+    if (manual_socket is None and read_cache) or (manual_socket is not None and confirmed):
+        return hold('incompatible_source_options')
     try:
         pose = read_pose(path)
     except (OSError, ValueError, OverflowError, RecursionError):
         return hold('invalid_private_profile')
+    if manual_socket is not None:
+        try:
+            return run_manual_socket(manual_socket, pose, read_cache, cancelled)
+        except KeyboardInterrupt:
+            return hold('cancelled')
     if not services_inactive():
         return hold('services_not_verified_inactive')
     if cancelled():
@@ -192,13 +296,22 @@ def run(path, confirmed=False, *, cancelled=lambda: False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--profile', type=Path, required=True)
+    parser.add_argument('--manual-socket', type=Path,
+                        help='Read the active manual service export instead of opening C1 directly')
+    parser.add_argument('--read-cache', action='store_true',
+                        help='Sample the stopped manual service cache only. Requires --manual-socket')
     parser.add_argument('--confirm-drive-isolated', action='store_true',
                         help='Only the physically present operator may confirm disconnected drive power')
     args = parser.parse_args()
+    if args.read_cache and args.manual_socket is None:
+        parser.error('--read-cache requires --manual-socket')
+    if args.manual_socket is not None and args.confirm_drive_isolated:
+        parser.error('--confirm-drive-isolated is for the direct scanner only')
     cancelled = threading.Event()
     previous = signal.signal(signal.SIGTERM, lambda *_: cancelled.set())
     try:
-        report = run(args.profile, args.confirm_drive_isolated, cancelled=cancelled.is_set)
+        report = run(args.profile, args.confirm_drive_isolated, manual_socket=args.manual_socket,
+                     read_cache=args.read_cache, cancelled=cancelled.is_set)
     except KeyboardInterrupt:
         report = hold('cancelled')
     finally:

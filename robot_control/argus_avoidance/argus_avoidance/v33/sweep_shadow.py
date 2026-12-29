@@ -19,6 +19,7 @@ from .navigation import Navigation
 
 # Wire constants mirror the local exporter; importing it would pull in sensor I/O.
 FORMAT = 'argus-c1-sweep-v1'
+MANUAL_FORMAT = 'argus-c1-manual-v1'
 MAX_RECORD = 4096
 PEER = struct.Struct('iII')
 MAX_ATTEMPTS = 20
@@ -57,6 +58,7 @@ class Frame:
     served_at: float
     pose: tuple
     sweep: Sweep
+    source_port: str | None = None
 
 
 def finite_number(value):
@@ -88,7 +90,7 @@ def remaining_time(deadline, clock):
     return remaining
 
 
-def read_record(path, deadline, *, clock=time.monotonic):
+def read_record(path, deadline, *, clock=time.monotonic, expected_pid=None):
     if not all((hasattr(os, 'geteuid'), hasattr(socket, 'AF_UNIX'), hasattr(socket, 'SO_PEERCRED'))):
         raise InvalidEndpoint
     uid = os.geteuid()
@@ -97,11 +99,12 @@ def read_record(path, deadline, *, clock=time.monotonic):
         connection.settimeout(remaining_time(deadline, clock))
         connection.connect(str(path))
         try:
-            _, peer_uid, _ = PEER.unpack(connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
-                                                               PEER.size))
+            peer_pid, peer_uid, _ = PEER.unpack(connection.getsockopt(
+                socket.SOL_SOCKET, socket.SO_PEERCRED, PEER.size))
         except (OSError, struct.error) as error:
             raise InvalidEndpoint from error
-        if peer_uid != uid or endpoint_identity(path, uid) != identity:
+        if (peer_uid != uid or (expected_pid is not None and peer_pid != expected_pid)
+                or endpoint_identity(path, uid) != identity):
             raise InvalidEndpoint
         data = bytearray()
         while True:
@@ -142,7 +145,14 @@ def decode_record(body):
                           parse_constant=reject_constant, parse_int=parse_int)
     except (ValueError, RecursionError) as error:
         raise InvalidPacket from error
-    if type(wire) is not dict or set(wire) != FRAME_FIELDS or wire['format'] != FORMAT:
+    if type(wire) is not dict:
+        raise InvalidPacket
+    source_port = None
+    if wire.get('format') == MANUAL_FORMAT:
+        if set(wire) != FRAME_FIELDS | {'source_port'} or type(wire['source_port']) is not str:
+            raise InvalidPacket
+        source_port = wire['source_port']
+    elif set(wire) != FRAME_FIELDS or wire['format'] != FORMAT:
         raise InvalidPacket
     generation, served, pose, raw = wire['generation'], wire['served_at'], wire['pose'], wire['sweep']
     if (type(generation) is not str or GENERATION.fullmatch(generation) is None
@@ -156,7 +166,7 @@ def decode_record(body):
             and all(value is None or (finite_number(value) and .05 <= value <= 12.)
                     for value in raw['ranges'])):
         raise InvalidPacket
-    return Frame(generation, served, tuple(pose), unpack(raw))
+    return Frame(generation, served, tuple(pose), unpack(raw), source_port)
 
 
 @dataclass(frozen=True)
@@ -183,8 +193,9 @@ def advisory_only(result):
 
 
 class Observer:
-    def __init__(self):
+    def __init__(self, expected_pose=None):
         self.nav = self.generation = self.pose = None
+        self.expected_pose = expected_pose
         self.last_sequence, self.last_finish = 0, -math.inf
         self.has_reference = self.last_accepted = False
         self.counts = Counter()
@@ -217,6 +228,8 @@ class Observer:
                 return self.discard('generation_changed')
             if frame.pose != self.pose:
                 return self.discard('profile_changed')
+        if self.expected_pose is not None and frame.pose != self.expected_pose:
+            return self.discard('profile_changed')
         if sweep.sequence < self.last_sequence:
             return self.discard('sequence_regression')
         if sweep.sequence == self.last_sequence:
@@ -299,12 +312,12 @@ class Observer:
 
 
 def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
-            cancelled=lambda: False):
+            cancelled=lambda: False, expected_pose=None, stop_on_failure=False):
     if type(attempts) is not int or not 1 <= attempts <= MAX_ATTEMPTS:
         raise ValueError('Invalid pull count')
     if type(seconds) not in (int, float) or not 0 < seconds <= MAX_SECONDS:
         raise ValueError('Invalid runtime')
-    observer = Observer()
+    observer = Observer(expected_pose)
     end = clock() + seconds
     termination = 'acquisition_limit'
     try:
@@ -338,8 +351,10 @@ def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
                 status = observer.discard('cancelled')
             if isinstance(status, NavigationSample):
                 status = observer.record(status)
-            if status in ('cancelled', 'generation_changed', 'invalid_endpoint', 'navigation_error',
-                          'navigation_stopped', 'profile_changed', 'sequence_regression'):
+            if ((stop_on_failure and status != 'processed')
+                    or status in ('cancelled', 'generation_changed', 'invalid_endpoint',
+                                  'navigation_error', 'navigation_stopped', 'profile_changed',
+                                  'sequence_regression')):
                 termination = status
                 break
             now = clock()
