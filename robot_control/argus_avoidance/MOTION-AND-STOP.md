@@ -9,6 +9,10 @@ tell us how far the robot actually moved or turned. The shared scanner gives
 us the first, and a controller status check can give us the second. The
 third is still missing on the live path.
 
+**Latest result.** Ten of twelve [final stationary windows](#29-december-field-checks)
+completed. One lost alignment and one received no usable scan. Autonomous
+Start remains on hold.
+
 ## Plan and checks
 
 1. Check the existing stopped scan cache at fixed times. Keep every failure.
@@ -126,4 +130,80 @@ python3 -B -m unittest tests.test_sweep_shadow tests.test_stationary_shadow test
 
 Try tracing [the stationary test](tests/test_sweep_shadow.py) through
 `check_stationary_pose`. Find the two positions that make the maximum grow
-and the line that returns `stationary_pose_change` before the count increases.
+and the line that returns `stationary_pose_change`. That estimate is included in
+`stationary.count` but excluded from `counts.accepted_observations`.
+
+## 29 December field checks
+
+Use the [read-only observer](argus_avoidance/v33/stationary_shadow.py) from
+the verified [38685c3 package](https://github.com/minesoil/Argus_Vac_Main_Code/commit/38685c3ce52ef21d4bcc432bafd57cd4c189dcf2).
+It has the same runtime files as 3f5e78f. The later commit changes three test
+files. Manual33 continues to read the C1. The separate observer requests a
+copy of each scan from memory. The command checks the controller before and
+after sampling, leaves drive disabled, and exits.
+
+```sh
+cd ~/argus/v3-test/stationary-38685c3/suite &&
+../../.venv/bin/python -EB -m argus_avoidance.v33.stationary_shadow --profile ~/argus/avoidance/.state/roam.json --manual-socket /run/argus-manual33/c1.sock --manual-cert ~/argus/manual33/private/server.crt --read-cache
+```
+
+A direct check of this command produced 12 accepted scans and 11 matches.
+The largest estimated separation was 1.96 mm, the largest heading difference
+was 0.064° and the oldest result was 144.836 ms. A missing certificate
+returned `controller_stop_unverified` before sampling. These two checks are
+separate from the scheduled windows below.
+
+### How to read the results
+
+The first series sampled once a minute for half an hour. The other two
+sampled every 30 seconds at different times. A window lasts at most three
+seconds for acquisition. Each starts with a fresh reference. All scheduled
+windows are included, even those that stopped early. Different windows saw
+different scans, so their completion rates cannot isolate the effect of a
+code change.
+
+| Observer | Window starts, Taipei | Complete | Accepted scans / attempts | Matched pairs | Oldest timed result |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 86f504e · Earlier check | 19:16:15–19:46:15 | 23/31 | 325/345 | 294 | 259.370 ms |
+| e7aab58 · Drift and stopped status | 19:33:00–19:38:30 | 10/12 | 130/136 | 118 | 215.910 ms |
+| 3f5e78f · Added timing checks | 19:42:00–19:47:30 | 10/12 | 134/140 | 122 | 247.804 ms |
+
+- **Earlier check.** Three windows skipped a scan number, two stopped after
+  losing alignment, two ended with only partial matches, and one received
+  no usable record during the sample. This build did not enforce the later
+  drift or shared timestamp checks.
+- **Drift and controller checks.** Window 2 lacked a sector. Window 6 lost
+  alignment in the reverse comparison. All twelve windows returned the same
+  stopped controller session at both ends of their own sample.
+- **Final timing checks.** Window 4 lost alignment and could not recover
+  without a separate standstill measurement. Window 6 received an empty
+  record after eight accepted scans. The source of that empty record is
+  unknown. The other ten windows met every stationary check. The largest
+  differences within those ten were 2.495 mm and 0.146°. Each of the twelve
+  windows saw matching stopped status at its two endpoints. No scan number
+  or timestamp gap was observed in that set.
+
+In the final series, three replies for older, fast sweeps were followed by
+a new reply less than 95 ms later. This is consistent with the change in
+polling time. It cannot tell us why earlier windows lost data. All three
+series stayed on **HOLD** with drive disabled. The intervals between windows
+were unobserved.
+
+### What ran on each computer
+
+The Windows runner selected 991 Python tests. The 976 supported here passed,
+as did the browser and C++ checks. All 15 platform-specific skips passed on
+the Pi. The Pi also passed 234 focused tests. The sets overlap.
+
+One repeated socket test exposed a problem in our fake scanner. It produced
+new scans only when the observer slept. A navigation call taking longer
+than 100 ms skipped that sleep. Both socket tests failed with a deliberate
+106 ms first call. A clock-driven cache fixed the test. Both paths completed
+12 scans with the same delay and passed four more repetitions. Production
+time limits stayed the same.
+
+The live manual service kept its previous USB client throughout. The updated
+reply deadline was verified in an isolated copy. It has **not** been loaded
+by the active service. The Mega sketch was tested on a computer with fake
+devices and the board was left untouched. No drive or autonomous Start
+command was sent. Physical stopping and independent travel remain open.

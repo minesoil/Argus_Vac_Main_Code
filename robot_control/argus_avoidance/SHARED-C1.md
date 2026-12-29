@@ -1,6 +1,6 @@
 # Using the C1 while manual33 is running
 
-**29 December 2026.** The [movement and Stop checks](MOTION-AND-STOP.md) add a limit on how much the estimated position can change during a stationary window. The earlier [alignment check](CYCLE-CHECK.md) completed 13 of 16 windows. Manual33 keeps control of the scanner. The separate observer needs no service restart.
+**29 December 2026.** The [movement and Stop checks](MOTION-AND-STOP.md) add a limit on how much the estimated position can change during a stationary window. The earlier [alignment check](CYCLE-CHECK.md) completed 13 of 16 windows. The [final test](MOTION-AND-STOP.md#29-december-field-checks) completed 10 of 12 windows. Manual33 keeps control of the scanner. The separate observer needs no service restart.
 
 ## 29 December 2026 · Step 1 · Check ownership and timing
 
@@ -86,7 +86,7 @@ The controller reported Stop confirmed, USB connected and both wheel commands ze
 
 ## Step 8 · First real scans through manual33
 
-Each row is a separate observation from the running C1. A complete sample has 12 scans. The first is the reference, which leaves 11 pairs to compare.
+Each row is a separate observation from the running C1. The original test counted 12 consecutive published scans. The first is the reference, which leaves 11 pairs to compare. The timestamp and drift checks came later.
 
 | Taipei time | Accepted scans / attempts | Consecutive matches | Oldest scan after navigation | Result |
 | --- | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ Each row is a separate observation from the running C1. A complete sample has 12
 
 The code compares scans in both directions. If one direction fails, it refuses to use the estimated position. Recovery needs an independent measurement that the chassis is stationary. The observer supplies no such measurement. The later recovery messages describe the response to the first problem. They tell us why the observer stayed on HOLD.
 
-All observations remained on **HOLD**. The first clean sample proves short-term continuity of real scan data. Braking distance, independent wheel motion, heading and obstacle protection remain open.
+All observations remained on **HOLD**. The first clean sample matched 12 published scans with consecutive numbers. That version could miss a revolution discarded before numbering. Braking distance, independent wheel motion, heading and obstacle protection remain open.
 
 ## Step 9 · Why some real scans failed to match
 
