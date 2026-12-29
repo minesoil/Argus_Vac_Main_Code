@@ -1,6 +1,7 @@
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from argus_avoidance.v33.manual import ManualControl, ManualHandler
 
@@ -86,6 +87,79 @@ class TestManualControl(unittest.TestCase):
         self.now += .01
         self.assertRaises(PermissionError, self.control.request, "/manual/arm", {"epoch": epoch})
 
+    def test_arm_refuses_changed_mega_identity_with_adapter_still_present(self):
+        for identity in ((11, 1), (10, 2)):
+            with self.subTest(identity=identity):
+                motor = FakeMotor()
+                control = ManualControl(motor, clock=lambda: self.now)
+                motor.identity = identity
+                with (patch("argus_avoidance.v33.manual.ManualMega", FakeMotor),
+                      patch.object(motor, "link_current", return_value=True, create=True) as link,
+                      patch.object(motor, "arm", wraps=motor.arm) as arm):
+                    with self.assertRaisesRegex(OSError, "Mega identity changed"):
+                        control.request("/manual/arm", {"epoch": control.epoch})
+
+                    state = control.state()
+                    self.assertIsNone(control.session)
+                    self.assertEqual(state["mode"], "stopped")
+                    self.assertEqual(state["reason"], "Arm unconfirmed")
+                    self.assertEqual(state["available"], [])
+                    self.assertFalse(state["drive_enabled"])
+                    self.assertEqual(motor.wheels, (0, 0))
+                    self.assertEqual(motor.drives, [])
+                    with self.assertRaises(PermissionError):
+                        control.request("/manual/arm", {"epoch": control.epoch})
+                    arm.assert_not_called()
+                    link.assert_called()
+
+    def test_drive_ack_at_lease_expiry_cannot_renew_session(self):
+        session = self.arm()
+        expiry = self.control.deadline
+        self.now = expiry - .025
+        drive = self.motor.drive
+
+        def acknowledge_at_expiry(left, right):
+            drive(left, right)
+            self.now = expiry
+
+        with (patch.object(self.motor, "drive", side_effect=acknowledge_at_expiry),
+              patch.object(self.motor, "stop", wraps=self.motor.stop) as stop):
+            with self.assertRaisesRegex(PermissionError, "Drive interrupted"):
+                self.drive(session)
+
+            stop.assert_called_once_with()
+            self.assertIsNone(self.control.session)
+            self.assertEqual(self.motor.wheels, (0, 0))
+            self.assertEqual(self.control.state()["mode"], "stopped")
+            with self.assertRaises(PermissionError):
+                self.drive(session, seq=2)
+            self.assertEqual(len(self.motor.drives), 1)
+
+    def test_missing_stop_ack_revokes_authority_even_with_zero_targets(self):
+        session = self.arm()
+        self.drive(session)
+        # Model a lost Stop without changing the fake motor's last output.
+        with (patch.object(self.motor, "stop", return_value=None) as stop,
+              patch.object(self.motor, "arm", wraps=self.motor.arm) as arm):
+            with self.assertRaisesRegex(OSError, "Stop not confirmed"):
+                self.control.request("/stop", {})
+            state = self.control.state()
+            self.assertIsNone(self.control.session)
+            self.assertEqual((state["left"], state["right"]), (0, 0))
+            self.assertFalse(state["stop_confirmed"])
+            self.assertFalse(state["drive_enabled"])
+            self.assertEqual(state["available"], [])
+            self.assertEqual(self.motor.wheels, (100, -100))
+
+            self.now += .01  # A fresh request must still be denied by the fault.
+            with self.assertRaises(PermissionError):
+                self.drive(session, seq=2)
+            with self.assertRaises(PermissionError):
+                self.arm()
+            stop.assert_called_once_with()
+            arm.assert_not_called()
+            self.assertEqual(len(self.motor.drives), 1)
+
     def test_ack_failure_latches(self):
         session = self.arm()
         self.motor.fail = True
@@ -120,6 +194,7 @@ class TestManualControl(unittest.TestCase):
         session = self.arm()
         self.motor.block = True
         errors = []
+        stop_errors = []
 
         def in_flight():
             try:
@@ -127,10 +202,16 @@ class TestManualControl(unittest.TestCase):
             except Exception as exc:
                 errors.append(exc)
 
+        def operator_stop():
+            try:
+                self.control.request("/stop", {})
+            except Exception as exc:
+                stop_errors.append(exc)
+
         drive = threading.Thread(target=in_flight)
         drive.start()
         self.assertTrue(self.motor.entered.wait(1))
-        stop = threading.Thread(target=self.control.request, args=("/stop", {}))
+        stop = threading.Thread(target=operator_stop)
         stop.start()
         try:
             # Let the Stop thread signal its intent before releasing the delayed ACK.
@@ -145,6 +226,8 @@ class TestManualControl(unittest.TestCase):
             stop.join(2)
         self.assertFalse(drive.is_alive())
         self.assertFalse(stop.is_alive())
+        self.assertEqual(stop_errors, [])
+        self.assertEqual(len(errors), 1)
         self.assertIsInstance(errors[0], PermissionError)
         self.assertEqual(self.motor.wheels, (0, 0))
         self.assertEqual(len(self.motor.drives), 1)

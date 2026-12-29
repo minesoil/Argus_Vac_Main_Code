@@ -7,6 +7,15 @@ from math import isfinite
 
 
 MAX_RAW_GAP_SECONDS = 0.060
+_CAPTURE_CODES = {
+    'duplicate_poll', 'invalid_capture', 'late_or_future', 'network_failure',
+    'observed', 'unbracketed', 'window_closed',
+}
+_FLOW_CODES = {
+    'clustered', 'disagreement', 'distortion', 'fit', 'gap', 'initial', 'late', 'lost',
+    'opencv', 'possible_freeze', 'reference', 'residual', 'texture', 'tracked',
+    'unpaired_after_capture_error',
+}
 
 
 @dataclass(frozen=True)
@@ -79,12 +88,72 @@ def _inside(sweep: Sweep, frame: Frame) -> bool:
     return sweep.started <= frame.earliest and frame.latest < sweep.finished
 
 
-def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame], *, ready_at=None) -> dict:
+def _pair_fit(sweep: Sweep, first: Frame, second: Frame) -> str | None:
+    if _inside(sweep, first) and _inside(sweep, second):
+        return 'certain'
+    if (_touches(sweep, first) and _touches(sweep, second)
+            and max(first.earliest, sweep.started) < min(second.latest, sweep.finished)):
+        return 'possible'
+    return None
+
+
+def _pair_diagnostics(sweeps, frames, attempts, chain_breaks, relative_ms):
+    scan_reports = [
+        dict(scan=number, bounds_ms=[relative_ms(sweep.started), relative_ms(sweep.finished)])
+        for number, sweep in enumerate(sweeps, 1)
+    ]
+    attempt_reports = []
+    consecutive_pairs = []
+    frame_number = 0
+    previous = None
+    for attempt, (status, flow, timed) in enumerate(attempts, 1):
+        report = dict(attempt=attempt, status=status if status in _CAPTURE_CODES else 'unknown',
+                      flow=flow if flow is None or flow in _FLOW_CODES else 'unknown')
+        attempt_reports.append(report)
+        if not timed:
+            if status != 'duplicate_poll':
+                previous = None
+            continue
+
+        if frame_number >= len(frames):
+            raise ValueError('invalid camera attempt history')
+        frame = frames[frame_number]
+        frame_number += 1
+        reason = frame.reason if frame.reason in _FLOW_CODES else 'unknown'
+        if reason == 'reference' and flow in ('initial', 'gap'):
+            reason = flow
+        effective_reason = chain_breaks.get(frame_number, reason)
+        report.update(frame=frame_number, effective_reason=effective_reason,
+                      bounds_ms=[relative_ms(frame.earliest), relative_ms(frame.latest)])
+        if previous is not None:
+            possible_scans = []
+            definite_scan = None
+            for scan, sweep in enumerate(sweeps, 1):
+                fit = _pair_fit(sweep, previous, frame)
+                if fit is not None:
+                    possible_scans.append(scan)
+                if fit == 'certain':
+                    definite_scan = scan
+            consecutive_pairs.append(dict(
+                frames=[frame_number - 1, frame_number], tracking_reason=effective_reason,
+                possible_scans=possible_scans, definite_scan=definite_scan,
+            ))
+        previous = frame
+
+    if frame_number != len(frames):
+        raise ValueError('invalid camera attempt history')
+    return dict(attempts=attempt_reports, scans=scan_reports, consecutive_pairs=consecutive_pairs)
+
+
+def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame], *, ready_at=None,
+            attempts: Iterable[tuple[str, str | None, bool]] | None = None) -> dict:
     """Report overlap between LiDAR decode windows and bounded camera grabs.
 
     Grabs are in the raw clock and their closed bounds are in the sweep clock.
     Sweep windows include their start and exclude their end.
     A failure reason breaks the pair chain. A reference starts it again.
+    Optional attempt entries contain capture code, flow code and whether each
+    attempt supplied a bounded frame. Only bounded frames have timing.
     Call separately for each controller session. Pixel changes describe
     image endpoints and cannot establish physical movement or rest.
     """
@@ -116,15 +185,20 @@ def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame], *, ready_at=None) 
     pixel_changes = []
     first_reference = next((frame for frame in frames if frame.reason == 'reference'), None)
     first_completion = None
+    chain_breaks = {} if attempts is not None and ready_at is not None else None
     previous = None
-    for frame in frames:
+    for frame_number, frame in enumerate(frames, 1):
         if frame.reason != 'tracked':
             previous = frame if frame.reason == 'reference' else None
             continue
         if previous is None:
+            if chain_breaks is not None:
+                chain_breaks[frame_number] = 'without_reference'
             continue
         if frame.grab - previous.grab > MAX_RAW_GAP_SECONDS:
             counts['raw_gap_breaks'] += 1
+            if chain_breaks is not None:
+                chain_breaks[frame_number] = 'raw_gap'
             previous = None
             continue
 
@@ -134,12 +208,12 @@ def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame], *, ready_at=None) 
         pixel_changes.append(dict(dx_px=frame.dx_px, dy_px=frame.dy_px))
         possible = []
         for sweep, report in zip(sweeps, sweep_reports):
-            if _inside(sweep, previous) and _inside(sweep, frame):
+            fit = _pair_fit(sweep, previous, frame)
+            if fit == 'certain':
                 report['proven_pairs'] += 1
                 counts['proven_pairs'] += 1
                 break
-            if (_touches(sweep, previous) and _touches(sweep, frame)
-                    and max(previous.earliest, sweep.started) < min(frame.latest, sweep.finished)):
+            if fit == 'possible':
                 possible.append(report)
         else:
             if possible:
@@ -174,4 +248,7 @@ def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame], *, ready_at=None) 
             first_reference_bounds_ms=bounds(first_reference),
             first_tracked_pair_completion_bounds_ms=bounds(first_completion),
         )
+        if chain_breaks is not None:
+            result['pair_diagnostics'] = _pair_diagnostics(
+                sweeps, frames, attempts, chain_breaks, relative_ms)
     return result

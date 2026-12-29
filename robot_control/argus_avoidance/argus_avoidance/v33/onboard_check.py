@@ -214,9 +214,11 @@ def run(profile, *, manual_socket, manual_cert, cancelled=lambda: False, camera_
     if not frames:
         return finish('camera_feed_unavailable', lidar, camera_report)
     try:
-        matches = overlap.compare(sweeps, frames, ready_at=camera.ready_at)
+        attempts = ((row['status'], row['flow'], row['status'] == 'observed' and row['frame'] is not None)
+                    for row in rows)
+        matches = overlap.compare(sweeps, frames, ready_at=camera.ready_at, attempts=attempts)
     except (TypeError, ValueError, OverflowError):
-        return finish('invalid_overlap_timing', lidar, camera_report)
+        return finish('cancelled' if cancelled() else 'invalid_overlap_timing', lidar, camera_report)
 
     if not matches['counts']['proven_pairs']:
         reason = 'overlap_unproven'
