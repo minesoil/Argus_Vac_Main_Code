@@ -117,23 +117,32 @@ class SharedTests(unittest.TestCase):
         client.send.assert_not_called()
         client.sendall.assert_not_called()
 
-    def observe(self, source, *, pids=(17, 17), cancel=lambda: False, poses=None, **options):
+    def observe(self, source, *, pids=(17, 17), cancel=lambda: False, poses=None,
+                wait_overrun=0., navigation_seconds=0., **options):
         clock = Clock()
+        def wait(delay):
+            clock.wait(delay + wait_overrun)
         def read(path, deadline, *, expected_pid):
             self.assertEqual((path, expected_pid), (ENDPOINT, 17))
             if deadline <= clock():
                 raise TimeoutError
             return source(clock)
         def observe(*args, **opts):
-            return observer.observe(*args, clock=clock, wait=clock.wait, **opts)
+            opts.setdefault('wait', wait)
+            return observer.observe(*args, clock=clock, **opts)
         with (patch.object(launcher, 'manual_service_pid', side_effect=pids),
               patch.object(launcher, 'read_record', side_effect=read),
               patch.object(launcher, 'observe', observe),
-              patch.object(launcher.time, 'monotonic', clock), patch.object(launcher.time, 'sleep', clock.wait),
+              patch.object(launcher.time, 'monotonic', clock), patch.object(launcher.time, 'sleep', wait),
               patch.object(observer, 'Navigation') as nav):
             nav.return_value.tick.return_value = matched(pose=(0., 0., 0.))
             if poses is not None:
                 nav.return_value.tick.side_effect = [matched(pose=pose) for pose in poses]
+            elif navigation_seconds:
+                def tick(*args, **kwargs):
+                    clock.wait(navigation_seconds)
+                    return nav.return_value.tick.return_value
+                nav.return_value.tick.side_effect = tick
             result = self.shared(cancelled=cancel, **options)
             for call in nav.return_value.tick.call_args_list:
                 self.assertEqual(call.kwargs, {'measurement': None})
@@ -141,16 +150,67 @@ class SharedTests(unittest.TestCase):
             self.assertIs(result['drive_enabled'], False)
             return result
 
+    def test_aged_100ms_cache_polls_before_the_next_revolution_is_overwritten(self):
+        calls = []
+        first_finish = .902
+
+        def fetch(clock, fault):
+            sent = clock()
+            index = int((sent - first_finish) / .1)
+            finished = first_finish + index * .1
+            sequence = index + 1 + (fault == 'sequence_gap' and index > 0)
+            row = json.loads(packet(clock, sequence))
+            row['sweep'].update(started=first_finish + (index - 1) * .1, finished=finished)
+            clock.wait(.004)
+            calls.append((sent, clock(), sequence))
+            if fault == 'unavailable' and index > 0:
+                return b''
+            return (json.dumps(row) + '\n').encode()
+
+        for reason, sequences in [('stationary_observations', list(range(1, 13))),
+                                  ('sequence_gap', [1, 3]), ('unavailable', [1, 2])]:
+            with self.subTest(reason=reason):
+                calls.clear()
+                result = self.observe(lambda clock: fetch(clock, reason), wait_overrun=.003,
+                                      navigation_seconds=.008)
+                self.assertEqual([sequence for _, _, sequence in calls], sequences, result)
+                self.assertTrue(all(next_sent - received >= .04 for (_, received, _),
+                                    (next_sent, _, _) in zip(calls, calls[1:])))
+                self.assertAlmostEqual(calls[1][0] - calls[0][1], .043)
+                self.assertEqual(result['reason'], reason)
+
+    def test_aged_cache_with_delayed_receipt_keeps_original_poll_bound(self):
+        calls = []
+        receipts = []
+
+        def fetch(clock):
+            calls.append(clock())
+            if len(calls) > 1:
+                return b''
+            row = json.loads(packet(clock, 1))
+            row['sweep'].update(started=.802, finished=.902)
+            clock.wait(.075)
+            receipts.append(clock())
+            return (json.dumps(row) + '\n').encode()
+
+        result = self.observe(fetch)
+        self.assertEqual(len(calls), 2)
+        self.assertAlmostEqual(calls[1] - calls[0], .100)
+        self.assertAlmostEqual(calls[1] - receipts[0], .025)
+        self.assertEqual(result['reason'], 'unavailable')
+
     def test_realistic_125ms_cache_only_credits_new_revolutions(self):
         calls = []
         def fetch(clock):
-            index = int((clock() - 1.) / .125)
-            calls.append(index)
+            index = int((clock() - .97) / .125)
+            calls.append(clock())
             row = json.loads(packet(clock, index + 1))
-            row['sweep'].update(started=.89 + index * .125, finished=1. + index * .125)
+            row['sweep'].update(started=.86 + index * .125, finished=.97 + index * .125)
             return (json.dumps(row) + '\n').encode()
         result = self.observe(fetch)
         self.assertGreater(len(calls), 12)
+        self.assertAlmostEqual(calls[1] - calls[0], .1)
+        self.assertAlmostEqual(calls[1] - .97, .13)
         self.assertEqual(result['reason'], 'stationary_observations')
         self.assertEqual(result['counts']['localization_references'], 1)
         self.assertEqual(result['counts']['consecutive_registrations'], 11)
@@ -420,7 +480,8 @@ class LocalServiceTest(unittest.TestCase):
                 with self.assertRaises(observer.InvalidEndpoint):
                     observer.read_record(endpoint, time.monotonic() + .5, expected_pid=os.getpid() + 1)
                 def observe(*args, **opts):
-                    return observer.observe(*args, wait=cache.wait_then_acquire, **opts)
+                    opts['wait'] = cache.wait_then_acquire
+                    return observer.observe(*args, **opts)
                 with (patch.object(launcher, 'manual_service_pid', return_value=os.getpid()),
                       patch.object(launcher, 'C1Reader', side_effect=AssertionError('Unexpected serial')),
                       patch.object(launcher, 'observe', observe)):

@@ -18,9 +18,9 @@ from ..c1 import C1Reader
 from ..lidar_hub import C1_PORT
 from .navigation import MAP_HALF_EXTENT, STATIONARY_METRES, STATIONARY_RADIANS, finite_number
 from .stopped_state import read_stopped_epoch
-from .sweep_export import SweepExport
+from .sweep_export import ACCEPT_INTERVAL, SweepExport
 from .sweep_shadow import (
-    MAX_AGE, InvalidEndpoint, InvalidPacket, decode_record, endpoint_identity,
+    MAX_AGE, POLL_SECONDS, InvalidEndpoint, InvalidPacket, decode_record, endpoint_identity,
     observe, read_record, reject_constant, remaining_time, unique_fields,
 )
 
@@ -29,6 +29,8 @@ SERVICES = ('argus-manual33.service', 'argus-bridge.service')
 FIRST_SWEEP_SECONDS = 3.
 MAX_PROFILE_BYTES = 1024 * 1024
 SWEEP_ATTEMPTS = 12
+AGED_SWEEP_LAG_SECONDS = .060
+FAST_SWEEP_MAX_SECONDS = .105
 
 
 def read_pose(path):
@@ -204,9 +206,10 @@ def complete_stationary_evidence(evidence):
 
 def observe_manual_socket(path, pid, pose, cancelled):
     previous = None
+    last_received = None
 
     def fetch(deadline):
-        nonlocal previous
+        nonlocal previous, last_received
         while not cancelled():
             sent = time.monotonic()
             body = read_record(path, deadline, expected_pid=pid)
@@ -225,13 +228,30 @@ def observe_manual_socket(path, pid, pose, cancelled):
                     and 0 <= sweep.started < sweep.finished <= frame.served_at
                     and received - sweep.started <= MAX_AGE):
                 previous = frame
+                last_received = received
                 return body
             previous = frame
             time.sleep(min(.002, remaining_time(deadline, time.monotonic)))
         return b''
 
+    def wait(delay):
+        # The observer calls this only after accepting a sweep. An older fast
+        # sweep is near replacement in the latest-only cache, so poll around
+        # the expected next completion while allowing the exporter to accept.
+        sweep = previous.sweep
+        duration = sweep.finished - sweep.started
+        if (previous.served_at - sweep.finished >= AGED_SWEEP_LAG_SECONDS
+                and duration <= FAST_SWEEP_MAX_SECONDS):
+            target = max(last_received, sweep.finished + max(POLL_SECONDS, duration))
+            target += ACCEPT_INTERVAL
+            # The receipt spacing applies only to polls we move earlier.
+            # Ordinary and overdue polls keep the observer's schedule.
+            delay = min(delay, target - time.monotonic())
+        if delay > 0:
+            time.sleep(delay)
+
     return observe(fetch, attempts=SWEEP_ATTEMPTS, seconds=3., cancelled=cancelled,
-                   expected_pose=pose, stop_on_failure=True, require_stationary=True)
+                   expected_pose=pose, stop_on_failure=True, require_stationary=True, wait=wait)
 
 
 def run_manual_socket(path, pose, read_cache, cancelled, *, manual_cert=None):
