@@ -73,6 +73,16 @@ blocked link can still delay the program. A late Drive reply cannot confirm
 Stop. The [offline stopping study](STOP-STUDY.md) also rejects a confirmation
 number going backward or a gap in the measurements.
 
+The [sketch test](../firmware/mega/ArgusMega33/tests/sketch_check.cpp)
+compiles the actual Arduino loop with fake motors, serial input and memory.
+It starts with nonzero speed commands and records both speeds at the instant
+the Mega prints its Stop acknowledgement. It then checks that rearming alone
+keeps both commands at zero and an old Drive message cannot restart them.
+In a separate session the simulated clock advances to 349 ms after a Drive,
+then to 350 ms. On that last tick both commands must be zero before either
+motor is serviced. This tests which command runs first at the deadline.
+It cannot tell us how often the real board gets a chance to run that check.
+
 The Mega can set the requested speeds to zero while the wheels still coast.
 The actual distance to rest, response to loss of control, heading, independent
 travel and available clearance remain unverified. This check never starts a

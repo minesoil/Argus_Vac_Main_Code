@@ -49,6 +49,10 @@ def main():
             run([compiler, "-std=c++17", str(MEGA / "ArgusMega33" / "tests" / "host_check.cpp"),
                  "-o", str(binary)], MEGA)
             run([str(binary)], MEGA)
+            sketch_tests = MEGA / "ArgusMega33" / "tests"
+            run([compiler, "-std=c++17", "-I", str(sketch_tests / "stubs"),
+                 str(sketch_tests / "sketch_check.cpp"), "-o", str(binary)], MEGA)
+            run([str(binary)], MEGA)
     except subprocess.CalledProcessError as error:
         print(f"Offline check failed with exit code {error.returncode}.", file=sys.stderr)
         return error.returncode
