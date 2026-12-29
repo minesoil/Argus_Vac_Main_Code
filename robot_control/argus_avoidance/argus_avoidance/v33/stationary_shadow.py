@@ -205,7 +205,7 @@ def complete_stationary_evidence(evidence):
             and finite_number(rotation_deg) and 0 <= rotation_deg <= math.degrees(STATIONARY_RADIANS))
 
 
-def observe_manual_socket(path, pid, pose, cancelled):
+def observe_manual_socket(path, pid, pose, cancelled, *, on_accepted=None):
     previous = None
     last_received = None
 
@@ -251,12 +251,15 @@ def observe_manual_socket(path, pid, pose, cancelled):
         if delay > 0:
             time.sleep(delay)
 
+    timing_hook = {} if on_accepted is None else {'on_accepted': on_accepted}
     return observe(fetch, attempts=SWEEP_ATTEMPTS, seconds=3., cancelled=cancelled,
                    expected_pose=pose, stop_on_failure=True, require_stationary=True,
-                   require_contiguous=True, wait=wait)
+                   require_contiguous=True, wait=wait, **timing_hook)
 
 
-def run_manual_socket(path, pose, read_cache, cancelled, *, manual_cert=None):
+def run_manual_socket(path, pose, read_cache, cancelled, *, manual_cert=None,
+                      observation_scope=None):
+    """Open the optional timing observer only for the guarded scan window."""
     if cancelled():
         return hold('cancelled')
     pid = manual_service_pid()
@@ -285,7 +288,11 @@ def run_manual_socket(path, pose, read_cache, cancelled, *, manual_cert=None):
         if before is None:
             return hold('controller_stop_unverified', same_stopped_session=False)
 
-    report = observe_manual_socket(path, pid, pose, cancelled)
+    if observation_scope is None:
+        report = observe_manual_socket(path, pid, pose, cancelled)
+    else:
+        with observation_scope() as on_accepted:
+            report = observe_manual_socket(path, pid, pose, cancelled, on_accepted=on_accepted)
     stopped_evidence = {'same_stopped_session': False} if manual_cert is not None else {}
     if cancelled() or report['termination'] == 'cancelled':
         return dict(report, reason='cancelled', **stopped_evidence)

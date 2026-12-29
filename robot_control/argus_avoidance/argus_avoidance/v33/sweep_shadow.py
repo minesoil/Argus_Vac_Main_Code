@@ -186,6 +186,9 @@ class PendingObservation:
 
     sample: NavigationSample
     pose: object = field(repr=False)
+    sequence: int
+    started: float
+    finished: float
 
 
 def advisory_only(result):
@@ -299,7 +302,8 @@ class Observer:
                                   sweep.finished - sweep.started, finished - started,
                                   finished - sweep.started)
         if self.stationary is not None and sample.state == 'ASSESS':
-            return PendingObservation(sample, result.get('pose'))
+            return PendingObservation(sample, result.get('pose'), sweep.sequence,
+                                      sweep.started, sweep.finished)
         return sample
 
     def check_stationary_pose(self, pose):
@@ -370,7 +374,8 @@ class Observer:
 
 def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
             cancelled=lambda: False, expected_pose=None, stop_on_failure=False,
-            require_stationary=False, require_contiguous=False):
+            require_stationary=False, require_contiguous=False, on_accepted=None):
+    """Notify the optional nonblocking hook after a stationary sweep is accepted."""
     if type(attempts) is not int or not 1 <= attempts <= MAX_ATTEMPTS:
         raise ValueError('Invalid pull count')
     if type(seconds) not in (int, float) or not 0 < seconds <= MAX_SECONDS:
@@ -409,7 +414,14 @@ def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
             if status != 'cancelled' and cancelled():
                 status = observer.discard('cancelled')
             if isinstance(status, (NavigationSample, PendingObservation)):
-                status = observer.record(status)
+                candidate = status
+                status = observer.record(candidate)
+                if (on_accepted is not None and isinstance(candidate, PendingObservation)
+                        and status == 'processed'):
+                    if cancelled():
+                        status = observer.discard('cancelled')
+                    else:
+                        on_accepted(candidate.sequence, candidate.started, candidate.finished)
             if ((stop_on_failure and status != 'processed')
                     or status in ('cancelled', 'generation_changed', 'invalid_endpoint',
                                   'navigation_error', 'navigation_stopped', 'profile_changed',
