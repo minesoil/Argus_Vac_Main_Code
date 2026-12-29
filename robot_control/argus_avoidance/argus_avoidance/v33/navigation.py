@@ -130,12 +130,12 @@ class Navigation:
     def match(self, points):
         if self.key is None:
             # A first scan must itself contain observable, non-aliased geometry.
-            match = align(points, points)
+            match = align(points, points, recover_cycles=True)
             return self.pose, match.pose, match.reason
-        anchor = align(self.key, points)
+        anchor = align(self.key, points, recover_cycles=True)
         if anchor.pose is None:
             return None, None, anchor.reason
-        step = anchor if self.key is self.previous else align(self.previous, points)
+        step = anchor if self.key is self.previous else align(self.previous, points, recover_cycles=True)
         if step.pose is None:
             return None, None, 'pair_'+step.reason
         candidate = compose(self.base, anchor.pose)
@@ -193,7 +193,7 @@ class Navigation:
                 self.provisional = (points, candidate)
                 return self.result()
             prior_points, prior_pose = self.provisional
-            check = align(prior_points, points)
+            check = align(prior_points, points, recover_cycles=True)
             if (check.pose is None or math.hypot(*check.pose[:2]) > .012
                     or abs(check.pose[2]) > math.radians(.75)
                     or not consistent(prior_pose, check.pose, candidate)):

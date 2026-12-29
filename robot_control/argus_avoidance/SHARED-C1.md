@@ -1,5 +1,7 @@
 # Using the C1 while manual33 is running
 
+**Latest result, 29 December 2026.** The [updated alignment check](CYCLE-CHECK.md) completed 13 of 16 stationary windows. The observer still reports HOLD. Manual33 keeps control of the scanner and no further service restart is needed.
+
 ## 29 December 2026 · Step 1 · Check ownership and timing
 
 The code checkout and GitHub main both started at `1fb3883`. Manual main was `08eda37`. The last recorded field check found manual33 active and the bridge inactive. Drive isolation was unconfirmed. The direct launcher correctly stayed on HOLD.
@@ -144,3 +146,7 @@ A clean window needs 11 consecutive matches. One scan can be compared with both 
 The evidence supports a repeating alignment error in this scene. An ordinary edge switch or a tie alone is a poor reason to reject a scan. The study did not compare fixes, establish physical drift, test braking or measure reliability across different rooms. The existing 12-step limit and all Stop and recovery checks remain in force.
 
 **Next engineering check.** For any future proposed change, compare the same corner cases with independent measurements of real travel and turning. Count false movement as well as missed matches. Keep autonomous Start on HOLD until movement, obstacle protection, cutoff and loaded stopping have been verified under supervision.
+
+## Step 11 · Test a bounded correction
+
+The [plan, implementation, counterexamples and real results](CYCLE-CHECK.md) describe how the observer now handles one specific repeating error. On the same available inputs, the previous code matched all 12 scans in five windows on replay. The updated observer completed those five and eight more live. Two windows ended without a record and one still lost alignment. The comparison covers a single stationary scene. Physical movement and stopping remain unverified.

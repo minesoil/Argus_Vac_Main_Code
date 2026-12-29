@@ -117,6 +117,11 @@ def _tie_rank(squared, best, line, limit, study_fit):
 def _nearest(point, segments, limit, study_fit=False):
     if len(point) >= 180:
         return _dense_nearest(point, segments, limit, study_fit)
+    return _nearest_indexed(point, segments, limit, study_fit)[:3]
+
+
+def _nearest_indexed(point, segments, limit, study_fit=False):
+    """The ordinary small-scan search, retaining the selected edge indices."""
     mid, tangent, normal, half = segments
     delta = point[:, None, :]-mid
     line = np.einsum('ijk,jk->ij', delta, normal)
@@ -125,22 +130,93 @@ def _nearest(point, segments, limit, study_fit=False):
     rank = _tie_rank(dist2, dist2.min(axis=1, keepdims=True), line, limit, study_fit)
     j = rank.argmin(axis=1)
     i = np.arange(len(point))
-    return normal[j], line[i, j], dist2[i, j]
+    return normal[j], line[i, j], dist2[i, j], j
 
 
-def _solve(segments, src, study_fit=False):
-    pose = np.zeros(3)
-    for iteration in range(25 if study_fit else 12):
+def _cycle_retry_seed(history, segments):
+    """Require three repetitions of two distinct, connected edge assignments."""
+    if len(history) != 6:
+        return None
+    poses, labels = map(np.asarray, zip(*history))
+    a, b = labels[-2:]
+    switched = a != b
+    if (not switched.any() or not np.array_equal(a >= 0, b >= 0)
+            or not np.array_equal(labels[:-2], labels[2:])):
+        return None
+    # Compare the same translation/yaw norm as the raw convergence test.
+    # Require a return within 0.1% of a single step on all four checks.
+    one = np.linalg.norm(poses[2:] - poses[1:-1], axis=1)
+    two = np.linalg.norm(poses[2:] - poses[:-2], axis=1)
+    if not np.all((one > 0.) & (two <= .001*one)):
+        return None
+    # Segment filtering can leave gaps, so check actual endpoints, not indices.
+    mid, tangent, _, half = segments
+    offset = tangent*half[:, None]
+    ends = np.stack((mid-offset, mid+offset), axis=1)
+    first, second = ends[a[switched]], ends[b[switched]]
+    delta = first[:, :, None, :] - second[:, None, :, :]
+    common = np.linalg.norm(delta, axis=-1) < 1e-8
+    if not np.all(common.sum(axis=(1, 2)) == 1):
+        return None
+    row, i, j = np.nonzero(common)
+    shared = np.zeros((len(a), 2))
+    shared[switched] = .5*(first[row, i]+second[row, j])
+    # Both yaws already lie in the same +/-6 degree window.
+    return .5*(poses[-2]+poses[-1]), switched, labels[-2:], shared
+
+
+def _finite_segment_terms(point, segments, index, switched, normal, residual,
+                          edge_pairs, shared_vertices):
+    """Use the endpoint gradient only beyond the pair's common vertex."""
+    mid, tangent, _, half = segments
+    samples = np.flatnonzero(switched & np.any(edge_pairs == index, axis=0))
+    j = index[samples]
+    along = np.einsum('ij,ij->i', point[samples]-mid[j], tangent[j])
+    outside = abs(along) > half[j]
+    if not outside.any():
+        return normal, residual
+    samples, j = samples[outside], j[outside]
+    endpoint = mid[j] + np.copysign(half[j], along[outside])[:, None]*tangent[j]
+    # Either edge can win a tie. Both use the same physical vertex.
+    at_shared = np.linalg.norm(endpoint-shared_vertices[samples], axis=1) < 1e-8
+    samples = samples[at_shared]
+    if not len(samples):
+        return normal, residual
+    delta = point[samples]-shared_vertices[samples]
+    distance = np.linalg.norm(delta, axis=1)
+    if not np.all(np.isfinite(distance) & (distance > 0.)):
+        return None
+    normal, residual = normal.copy(), residual.copy()
+    normal[samples] = delta/distance[:, None]
+    residual[samples] = distance
+    return normal, residual
+
+
+def _solve(segments, src, study_fit=False, *, history=None, retry=None):
+    pose = np.zeros(3) if retry is None else retry[0].copy()
+    # A retry starts in the fine stage and gets at most six raw updates.
+    iterations = range(25 if study_fit else 12) if retry is None else range(3, 9)
+    for iteration in iterations:
         c, s = math.cos(pose[2]), math.sin(pose[2])
         rotated = src @ np.array([[c, s], [-s, c]])
         point = rotated + pose[:2]
         # Closest finite segment. A segment cannot explain hits far beyond its end.
         limit = .11 if iteration < 3 else .045
-        normal, residual, dist2 = _nearest(point, segments, limit, study_fit)
+        record = history is not None and iteration >= 6
+        if record or retry is not None:
+            normal, residual, dist2, index = _nearest_indexed(point, segments, limit)
+        else:
+            normal, residual, dist2 = _nearest(point, segments, limit, study_fit)
         inliers = dist2 < limit**2
         count = int(inliers.sum())
         if count < max(18, .55*len(src)):
             return Match('low_overlap', support=count)
+        if retry is not None:
+            terms = _finite_segment_terms(point, segments, index, retry[1] & inliers,
+                                          normal, residual, retry[2], retry[3])
+            if terms is None:
+                return Match('no_convergence')
+            normal, residual = terms
         x, y = rotated[inliers].T
         nx, ny = normal[inliers].T
         jac = np.column_stack((nx, ny, x*ny-y*nx))
@@ -170,10 +246,13 @@ def _solve(segments, src, study_fit=False):
         pose += change
         if math.hypot(*pose[:2]) > .10 or abs(pose[2]) > math.radians(6):
             return Match('outside_window', support=count)
+        if record:
+            history.append((pose.copy(), np.where(inliers, index, -1)))
     return Match('no_convergence')
 
 
-def align(reference, current, *, reference_gap=None, current_gap=None, study_fit=False):
+def align(reference, current, *, reference_gap=None, current_gap=None, study_fit=False,
+          recover_cycles=False):
     """Require agreement in both directions. Never integrate a rejected pose."""
     # A locally well-conditioned fit can still have repeated orientations.
     # Compare surfaces, not array indices, even if sampling shifted.
@@ -187,16 +266,41 @@ def align(reference, current, *, reference_gap=None, current_gap=None, study_fit
             _, _, dist2 = _nearest(rotated, edges, .035)
             if np.mean(dist2 < .035**2) > .85:
                 return Match('rotational_alias')
-    a = _solve(ref_edges, current, study_fit)
-    if a.pose is None:
-        return a
-    b = _solve(cur_edges, reference, study_fit)
-    if b.pose is None:
-        return Match('reverse_'+b.reason)
+    eligible = (recover_cycles is True and not study_fit
+                and reference_gap is None and current_gap is None
+                and reference.shape == current.shape == (72, 2)
+                and np.isfinite(reference).all() and np.isfinite(current).all())
+    # At most one retry across both directions. Any subsequent rejection
+    # preserves the original failure, including its direction and reason.
+    original = None
+    fits = []
+    for edges, source in ((ref_edges, current), (cur_edges, reference)):
+        history = [] if eligible and original is None else None
+        fit = _solve(edges, source, study_fit, history=history)
+        if fit.pose is None:
+            if original is not None:
+                return original
+            original = Match('reverse_'+fit.reason) if fits else fit
+            if history is None or fit.reason != 'no_convergence':
+                return original
+            seed = _cycle_retry_seed(history, edges)
+            if seed is None:
+                return original
+            fit = _solve(edges, source, retry=seed)
+            if fit.pose is None:
+                return original
+        fits.append(fit)
+    # Recovery is limited to near-stationary estimates in both directions.
+    # A successful ordinary fit retains the full registration window.
+    if original is not None and not all(
+            math.hypot(*fit.pose[:2]) <= .005 and abs(fit.pose[2]) <= math.radians(.5)
+            for fit in fits):
+        return original
+    a, b = fits
     x, y, yaw = a.pose
     u, v, angle = b.pose
     c, s = math.cos(yaw), math.sin(yaw)
     if (math.hypot(x+c*u-s*v, y+s*u+c*v) > .012 or
             abs(yaw+angle) > math.radians(.75)):
-        return Match('inconsistent')
+        return original or Match('inconsistent')
     return a
