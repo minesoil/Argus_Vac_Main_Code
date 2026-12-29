@@ -45,7 +45,7 @@ The Pi needs administrator authentication to install its service setting and res
 
 Use the matching field release on the Pi. The installer verifies file checksums and the existing backup, requires a stopped controller and an inactive bridge, and checks Stop again after authentication. It adds only the exporter, updated manual module and an optional systemd drop-in. It verifies their contents and requests one service restart. It then checks Stop, performs the precheck and records the scan report locally. A failed scan leaves the controller on its ordinary manual path. It never commands a wheel test.
 
-In the first installer rehearsal the temporary home path was set too late. Two files were briefly written in the installed code folder. The original manual module was restored byte for byte with its permissions, and the added export module was moved out. The running process and service settings stayed unchanged. The corrected rehearsal checked all destinations before writing. Installation, a deliberately interrupted installation and rollback then passed in a temporary folder. The actual activation attempt stopped at administrator authentication before changing anything.
+In the first installer rehearsal the temporary home path was set too late. Two files were briefly written in the installed code folder. The original manual module was restored byte for byte with its permissions, and the added export module was moved out. The running process and service settings stayed unchanged. The corrected rehearsal checked all destinations before writing. Installation, a deliberately interrupted installation and rollback then passed in a temporary folder. The first activation attempt stopped before any service change. The authenticated installation and results are recorded below.
 
 For a separate observation **after** activation, use the matching package directory and the existing project interpreter. Keep drive power off and the robot stopped. Omit `--read-cache` for the file and service precheck alone.
 
@@ -69,3 +69,45 @@ The result remains **HOLD**. Read `reason` before interpreting the exit code. Su
 ### Follow the code
 
 Start in [run](argus_avoidance/v33/stationary_shadow.py). Follow the branch for `manual_socket` through [read_record](argus_avoidance/v33/sweep_shadow.py). The first scan is the reference, so 12 scans give 11 comparisons. In the [offline tests](tests/test_shared_stationary.py), look for the case that supplies scan 3 immediately after scan 1. The observer stops at the gap because it cannot tell what happened in scan 2.
+
+## Step 7 · Live activation on 29 December 2026
+
+The Pi started the updated manual33 at 16:48:06 Taipei time. The installed manual and exporter files matched the tested field copy of [3c90ab1](https://github.com/minesoil/Argus_Vac_Main_Code/commit/3c90ab1f7954d2078cd26e46c3ceba21581dd9a4), which retains the previous camera buffering settings. The original service and override still matched their backups. The private directory and socket had modes 0700 and 0600. The old bridge remained inactive. The camera reported online.
+
+The controller reported Stop confirmed, USB connected and both wheel commands zero before and after installation. The new process stayed active through all samples with zero automatic restarts. Drive power was reported off. No Arm, Drive or autonomous Start was sent.
+
+## Step 8 · First real scans through manual33
+
+Each row is a separate observation from the running C1. A complete sample has 12 scans. The first is the reference, which leaves 11 pairs to compare.
+
+| Taipei time | Accepted scans / attempts | Consecutive matches | Oldest scan after navigation | Result |
+| --- | --- | --- | --- | --- |
+| 16:48:10 | 0 / 1 | 0 | — | No usable scan at startup |
+| 16:48:23 | 9 / 12 | 8 | 185.893 ms | Reverse comparison with the previous scan failed |
+| 16:48:33 | 12 / 12 | 11 | 226.461 ms | Clean stationary sample, 508–512 nodes per scan |
+| 16:48:37 | 6 / 11 | 5 | 202.320 ms | Reverse comparison with the previous scan failed, then recovery stopped |
+| 16:48:40 | 8 / 12 | 7 | 222.060 ms | Reverse comparison with the reference scan failed |
+
+**The shared connection works. Registration is intermittent.** One of the four samples that received scans met all criteria. The longest reported age was below the 300 ms limit. The other three started losing matches when the reverse alignment failed to settle. Why the startup request was unavailable is unknown.
+
+The code compares scans in both directions. If one direction fails, it refuses to use the estimated position. Recovery needs an independent measurement that the chassis is stationary. The observer supplies no such measurement. The later recovery messages describe the response to the first problem. They tell us why the observer stayed on HOLD.
+
+All observations remained on **HOLD**. The first clean sample proves short-term continuity of real scan data. Braking distance, independent wheel motion, heading and obstacle protection remain open.
+
+## Step 9 · Why some real scans failed to match
+
+At 16:50 Taipei time we took two separate diagnostic samples using the same reader. The first reached three consecutive matches before failing. The second reached one. Both eventually stopped the observer. These two samples were for diagnosis and are separate from the four standard windows above.
+
+On the Pi, we ran the [unchanged alignment calculation](argus_avoidance/v3/relative.py) again on selected pairs from these samples. Only counters and solver results were saved. The scan points stayed in Pi memory.
+
+| Comparison | Steps before settling or stopping | What the last corrections did |
+| --- | --- | --- |
+| First diagnostic, accepted pair | 4 forward, 5 reverse | Settled in both directions |
+| First diagnostic, rejected forward fit | 12 forward | Switched between about +0.0155° and −0.0155° |
+| Second diagnostic, accepted pair | 5 forward, 5 reverse | Settled in both directions |
+| Second diagnostic, rejected reverse fit | 5 forward, 12 reverse | Switched between about +0.0277° and −0.0277° |
+| Second diagnostic, another rejected forward fit | 12 forward | Switched between about +0.0219° and −0.0219° |
+
+The matcher makes small corrections to line up two views of the room. A successful fit settles on one answer. Each rejected fit kept switching back and forth for all eight late comparisons and ran out of its 12 steps. Those angles are changes to the estimate inside the calculation. They do not measure wheel drift or chassis motion.
+
+The communication problem is resolved for the installed service. These examples identify one reason a stationary sample can fail even when its timing is good. They cannot show why every earlier comparison failed. No threshold, planner, calibration or braking behavior changed. Keep autonomous Start on HOLD.
