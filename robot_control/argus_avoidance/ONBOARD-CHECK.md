@@ -4,7 +4,12 @@
 contain two camera frames that the software could track. Even complete overlap
 cannot establish that a wheel moved, stopped or covered a particular distance.
 
-**Latest field result.** The [two startup settings](#does-a-200-ms-camera-lead-help)
+**30 December follow-up.** [See why one scan recovered and another missed](ONBOARD-PAIRS.md).
+The new JSON report shows consecutive frames, timing uncertainty and
+tracking interruptions. The temporary test copies were removed after the
+comparison. The earlier Pi command below still uses the older report.
+
+**Startup comparison.** The [two startup settings](#does-a-200-ms-camera-lead-help)
 covered 80 and 90 of 144 scheduled scans. The lead missed the agreed
 targets. Keep the default immediate read.
 

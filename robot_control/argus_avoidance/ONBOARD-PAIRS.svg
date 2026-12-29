@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="522" viewBox="0 0 1120 522" role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Why one of two LiDAR scans recovered camera tracking</title>
+<desc id="description">Stopped observation 2 on 30 December 2026. Scan 7 had two clustered rejections, separated by a fresh reference. Scan 12 had one clustered rejection, a fresh reference and a tracked pair at frames 41 and 42. The horizontal scale is milliseconds since each scan began. HOLD throughout.</desc>
+<rect width="1120" height="522" fill="#ffffff"/>
+<text x="38.00" y="39" font-size="15" font-weight="700" fill="#04685c" text-anchor="start" letter-spacing="1.5">ARGUS VAC   /   STOPPED OBSERVATION 2</text>
+<text x="1082.00" y="39" font-size="15" font-weight="700" fill="#506679" text-anchor="end" letter-spacing="1.1">30 DEC 2026    ·    HOLD</text>
+<text x="38.00" y="86" font-size="34" font-weight="700" fill="#132d3d" text-anchor="start" letter-spacing="0">Both scans had a rejected pair. One recovered.</text>
+<text x="38.00" y="120" font-size="20" font-weight="400" fill="#506679" text-anchor="start" letter-spacing="0">Each scan contained four camera grabs. The last two frames made the difference.</text>
+<line x1="218.00" x2="218.00" y1="168" y2="407" stroke="#d9e3e6" stroke-width="1.25" stroke-dasharray="4 5"/>
+<text x="218.00" y="157" font-size="16" font-weight="400" fill="#506679" text-anchor="middle" letter-spacing="0">0</text>
+<line x1="423.00" x2="423.00" y1="168" y2="407" stroke="#d9e3e6" stroke-width="1.25" stroke-dasharray="4 5"/>
+<text x="423.00" y="157" font-size="16" font-weight="400" fill="#506679" text-anchor="middle" letter-spacing="0">25</text>
+<line x1="628.00" x2="628.00" y1="168" y2="407" stroke="#d9e3e6" stroke-width="1.25" stroke-dasharray="4 5"/>
+<text x="628.00" y="157" font-size="16" font-weight="400" fill="#506679" text-anchor="middle" letter-spacing="0">50</text>
+<line x1="833.00" x2="833.00" y1="168" y2="407" stroke="#d9e3e6" stroke-width="1.25" stroke-dasharray="4 5"/>
+<text x="833.00" y="157" font-size="16" font-weight="400" fill="#506679" text-anchor="middle" letter-spacing="0">75</text>
+<line x1="1038.00" x2="1038.00" y1="168" y2="407" stroke="#d9e3e6" stroke-width="1.25" stroke-dasharray="4 5"/>
+<text x="1038.00" y="157" font-size="16" font-weight="400" fill="#506679" text-anchor="middle" letter-spacing="0">100</text>
+<text x="38.00" y="157" font-size="16" font-weight="400" fill="#506679" text-anchor="start" letter-spacing="0">Time from start (ms)</text>
+<line x1="38.00" x2="1082.00" y1="291" y2="291" stroke="#d9e3e6" stroke-width="1.2"/>
+<text x="38.00" y="209" font-size="25" font-weight="700" fill="#132d3d" text-anchor="start" letter-spacing="0">Scan 7</text>
+<text x="38.00" y="238" font-size="20" font-weight="700" fill="#a23f26" text-anchor="start" letter-spacing="0">Missed</text>
+<text x="38.00" y="265" font-size="15" font-weight="400" fill="#506679" text-anchor="start" letter-spacing="0">100.988 ms</text>
+<line x1="218.00" x2="1046.10" y1="218" y2="218" stroke="#bccad0" stroke-width="2"/>
+<line x1="218.00" x2="218.00" y1="200" y2="236" stroke="#506679" stroke-width="2"/>
+<line x1="1046.10" x2="1046.10" y1="200" y2="236" stroke="#506679" stroke-width="2"/>
+<line x1="336.33" x2="550.36" y1="218" y2="218" stroke="#a23f26" stroke-width="4"/>
+<text x="443.34" y="257" font-size="17" font-weight="700" fill="#a23f26" text-anchor="middle" letter-spacing="0">Clustered</text>
+<line x1="601.92" x2="706.53" y1="218" y2="218" stroke="#506679" stroke-width="2" stroke-dasharray="5 5"/>
+<text x="654.22" y="257" font-size="17" font-weight="700" fill="#506679" text-anchor="middle" letter-spacing="0">New reference</text>
+<line x1="738.58" x2="977.64" y1="218" y2="218" stroke="#a23f26" stroke-width="4"/>
+<text x="858.11" y="257" font-size="17" font-weight="700" fill="#a23f26" text-anchor="middle" letter-spacing="0">Clustered</text>
+<rect x="322.583" width="8.749" y="208" height="20" rx="3" fill="#132d3d" data-frame="20"/>
+<text x="326.96" y="197" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F20</text>
+<rect x="555.356" width="41.566" y="208" height="20" rx="3" fill="#132d3d" data-frame="21"/>
+<text x="576.14" y="197" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F21</text>
+<rect x="711.525" width="22.050" y="208" height="20" rx="3" fill="#132d3d" data-frame="22"/>
+<text x="722.55" y="197" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F22</text>
+<rect x="982.642" width="26.306" y="208" height="20" rx="3" fill="#132d3d" data-frame="23"/>
+<text x="995.79" y="197" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F23</text>
+<text x="38.00" y="347" font-size="25" font-weight="700" fill="#132d3d" text-anchor="start" letter-spacing="0">Scan 12</text>
+<text x="38.00" y="376" font-size="20" font-weight="700" fill="#04685c" text-anchor="start" letter-spacing="0">Covered</text>
+<text x="38.00" y="403" font-size="15" font-weight="400" fill="#506679" text-anchor="start" letter-spacing="0">99.002 ms</text>
+<line x1="218.00" x2="1029.82" y1="356" y2="356" stroke="#bccad0" stroke-width="2"/>
+<line x1="218.00" x2="218.00" y1="338" y2="374" stroke="#506679" stroke-width="2"/>
+<line x1="1029.82" x2="1029.82" y1="338" y2="374" stroke="#506679" stroke-width="2"/>
+<line x1="443.88" x2="568.64" y1="356" y2="356" stroke="#a23f26" stroke-width="4"/>
+<text x="506.26" y="395" font-size="17" font-weight="700" fill="#a23f26" text-anchor="middle" letter-spacing="0">Clustered</text>
+<line x1="622.53" x2="830.48" y1="356" y2="356" stroke="#506679" stroke-width="2" stroke-dasharray="5 5"/>
+<text x="726.51" y="395" font-size="17" font-weight="700" fill="#506679" text-anchor="middle" letter-spacing="0">New reference</text>
+<line x1="866.94" x2="984.21" y1="356" y2="356" stroke="#04685c" stroke-width="4"/>
+<text x="925.57" y="395" font-size="17" font-weight="700" fill="#04685c" text-anchor="middle" letter-spacing="0">Tracked</text>
+<rect x="413.734" width="25.141" y="346" height="20" rx="3" fill="#132d3d" data-frame="39"/>
+<text x="426.30" y="335" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F39</text>
+<rect x="573.642" width="43.886" y="346" height="20" rx="3" fill="#132d3d" data-frame="40"/>
+<text x="595.59" y="335" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F40</text>
+<rect x="835.485" width="26.453" y="346" height="20" rx="3" fill="#132d3d" data-frame="41"/>
+<text x="848.71" y="335" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F41</text>
+<rect x="989.210" width="15.457" y="346" height="20" rx="3" fill="#132d3d" data-frame="42"/>
+<text x="996.94" y="335" font-size="16" font-weight="700" fill="#132d3d" text-anchor="middle" letter-spacing="0">F42</text>
+<line x1="38.00" x2="1082.00" y1="430" y2="430" stroke="#d9e3e6" stroke-width="1.2"/>
+<text x="38.00" y="463" font-size="17" font-weight="700" fill="#132d3d" text-anchor="start" letter-spacing="0">How to read it</text>
+<text x="189.00" y="463" font-size="17" font-weight="400" fill="#506679" text-anchor="start" letter-spacing="0">Each dark bar shows the time range of one camera grab. A dashed line marks a restart.</text>
+<text x="38.00" y="495" font-size="17" font-weight="400" fill="#506679" text-anchor="start" letter-spacing="0">A tracked pair counts once both grab ranges fit in the same scan. Wheel travel and braking remain unverified.</text>
+</svg>
