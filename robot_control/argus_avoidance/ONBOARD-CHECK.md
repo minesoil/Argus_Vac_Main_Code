@@ -4,6 +4,10 @@
 contain two camera frames that the software could track. Even complete overlap
 cannot establish that a wheel moved, stopped or covered a particular distance.
 
+**Latest field result.** The [two startup settings](#does-a-200-ms-camera-lead-help)
+covered 80 and 90 of 144 scheduled scans. The lead missed the agreed
+targets. Keep the default immediate read.
+
 Manual33 is the program that owns the scanner and handles the existing
 manual controls. The new check reads copies of its completed scans from
 the [private C1 socket](SHARED-C1.md). It also requests pictures from the
@@ -12,11 +16,12 @@ takes its camera sample after the LiDAR checks finish.
 
 ## Run one read-only check
 
-From the package directory on the Pi, with the existing controller stopped
-and its local services available, use the project Python environment.
+The verified copy on Argus is separate from the installed controller.
+This command runs one check from an SSH session on the project Pi.
+It requires the existing controller to report Stop.
 
 ```sh
-~/argus/v3-test/.venv/bin/python -EB -m argus_avoidance.v33.onboard_check --profile ~/argus/avoidance/.state/roam.json --manual-socket /run/argus-manual33/c1.sock --manual-cert ~/argus/manual33/private/server.crt --read-cache --brief
+cd ~/argus/v3-test/onboard-c872e238/suite && ../../.venv/bin/python -EB -m argus_avoidance.v33.onboard_check --profile ~/argus/avoidance/.state/roam.json --manual-socket /run/argus-manual33/c1.sock --manual-cert ~/argus/manual33/private/server.crt --read-cache --brief
 ```
 
 Omit `--brief` for JSON. All four source options are required. There is no
@@ -70,10 +75,11 @@ details in too small an area of the image to trust the fit. That can
 happen in a scan that also has a good pair. It does not by itself explain
 every missing pair.
 
-An exit code of 0 means a pair was observed without a recorded camera
-failure. It says nothing about drive readiness or how many scans had a
-pair. Code 1 includes partial camera coverage and failed observations.
-Check the printed reason. Code 2 means the arguments were invalid.
+An exit code of 0 means at least one pair was observed without a recorded
+camera failure. One covered scan and eleven missing scans can still give
+code 0. Check the coverage counts. Code 1 includes failed checks, no
+confirmed pairs or a recorded failure alongside confirmed pairs. Code 2
+means the arguments were invalid. No exit code authorizes a drive.
 
 ## Follow the code
 
@@ -108,6 +114,20 @@ seconds, with 100 ms per request and a 50 ms freshness limit. A gap over
 A repeated image crop with a new timestamp is marked as a possible freeze.
 The controller and service checks have their own time limits.
 
+### Trace one line of Python
+
+Start with `_inside` in [overlap.py](argus_avoidance/v33/overlap.py).
+Why does the left side use `<=` while the right side uses `<`?
+
+```python
+return sweep.started <= frame.earliest and frame.latest < sweep.finished
+```
+
+Try a grab exactly at the shared boundary between two scans. The first
+scan excludes that instant and the second includes it. The same picture
+cannot get credit on both sides. The [boundary test](tests/test_onboard_overlap.py)
+uses three grabs to check this rule.
+
 ## First comparison on the Orange Pi
 
 On 29 December 2026, [9c11ee2](https://github.com/minesoil/Argus_Vac_Main_Code/commit/9c11ee2f974b869868d1539615f5d4d6fb5dc710)
@@ -120,7 +140,7 @@ LiDAR-only command and B also reads the camera.
 | --- | ---: | ---: |
 | Complete LiDAR windows | 11 / 12 | 11 / 12 |
 | Accepted scans across all attempts | 135 / 136 | 138 / 143 |
-| Median of each window's oldest accepted result | 183.326 ms | 184.737 ms |
+| Median of the maximum ages after processing | 183.326 ms | 184.737 ms |
 | Worst age after navigation | 235.400 ms | 224.757 ms |
 
 Window 16 in B ended with `navigation_stopped` after six accepted scans.
@@ -131,12 +151,70 @@ in this small sample cannot establish identical performance.
 Out of the 132 scans in the eleven complete B windows, **86 contained a
 confirmed pair, one was uncertain and 45 were missing**. The first scan
 had no confirmed pair in any window. The second had a pair in just two.
-Of the 110 remaining scans, 84 had a confirmed pair. Counting multiple pairs in the same scan,
-there were 152 confirmed pairs across all eleven windows.
+Of the 110 remaining scans, 84 had a confirmed pair. Counting multiple
+pairs in the same scan, there were 152 confirmed pairs across all eleven
+windows.
 
 Across all twelve B windows there were 125 clustered fits. The largest
 tracked image change in a complete window was 1.28 pixels. These are
 camera observations. No drive trial occurred.
+
+## Does a 200 ms camera lead help?
+
+**Keep the immediate start.** On 30 December 2026 in Taipei the optional
+lead improved the total count by ten scans. It missed both targets set
+before the test. We wanted at least six first scans with a pair and at
+least eleven complete LiDAR windows, with no loss of later coverage or
+completed windows. These targets were for comparing software settings.
+They do not authorize a drive.
+
+[The tested build](https://github.com/minesoil/Argus_Vac_Main_Code/commit/c872e2383fdd23a5514ab34907f5ff2cd1ec8cae)
+used the same three-second budget for both settings. We ran the order
+immediate, lead, lead, immediate, lead, immediate, immediate, lead three
+times. Each setting got twelve windows of twelve scheduled scans. An
+incomplete window earned zero covered scans. The first comparison above
+used a different build and is kept separate.
+
+| Result | Immediate | 200 ms lead |
+| --- | ---: | ---: |
+| Complete LiDAR windows | 10 / 12 | 10 / 12 |
+| First scans with a confirmed pair | 0 / 12 | 4 / 12 |
+| Later scans with a confirmed pair | 80 / 132 | 86 / 132 |
+| All scheduled scans with a confirmed pair | 80 / 144 (55.6%) | 90 / 144 (62.5%) |
+| Uncertain scans in complete windows | 3 | 8 |
+| Scans with no possible tracked pair in complete windows | 37 | 22 |
+| Oldest result after processing | 220.129 ms | 247.552 ms |
+| Least time left at the last accepted scan | 1,567.458 ms | 1,320.910 ms |
+
+![Coverage for every scheduled scan, including four incomplete windows](ONBOARD-TIMING.svg)
+
+In tests 14 and 20, the immediate reader accepted ten of twelve scans.
+Test 16 with the lead received no usable reply after two accepted scans.
+In test 19, navigation stopped after three accepted scans. These four
+windows are the red rows. No camera pair from those rows received credit.
+
+**What changed.** In the complete immediate windows, the first scan
+started 103–187 ms before the camera worker's ready signal reached the
+main program. With the lead, it started 22–93 ms after that signal.
+Being ready does not guarantee a usable picture. In test 8 the first
+tracked pair finished before the first scan started. A later pair fit.
+
+**What still failed.** In the ten complete immediate windows, 13 scans
+had fewer than two possible frames. Across the ten complete lead windows,
+all 30 scans without a confirmed pair included a clustered fit. So did
+64 of the 90 scans with a confirmed pair. A useful next question is
+whether the only available consecutive frames lose tracking because
+their details are concentrated in one small area. Keep the current
+image-quality checks while investigating.
+
+**Verification.** The final Windows run passed 1,057 Python tests with
+15 platform skips. The browser and C++ host checks passed. The Pi passed
+all 275 focused tests, including the six Linux-only cases in that package.
+The 50 staged files matched the tested Git revision. The command refused
+to start either reader with an absent trust certificate. The controller
+reported the same stopped session throughout each comparison. All
+observations left the diagnostic on HOLD. The installed manual controller,
+firmware and motor commands were unchanged.
 
 ## Why Start is still on HOLD
 

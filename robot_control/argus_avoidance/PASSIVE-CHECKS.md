@@ -1,5 +1,7 @@
 # What can Argus see?
 
+For a simultaneous comparison, use the [onboard camera and C1 timing check](ONBOARD-CHECK.md). It needs manual33's private scan export. The older check below still samples each feed separately.
+
 The sensor check runs on the Orange Pi while the existing manual service owns the scanner. It reads LiDAR points and camera snapshots, prints a summary and exits. **HOLD** means the diagnostic cannot drive. It says nothing about power to the wheels or the state of a separate controller.
 
 ## Run the check
