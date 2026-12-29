@@ -1,6 +1,5 @@
 """Isolated manual33 sharing tests. No controller, scanner or service is opened."""
 
-from dataclasses import replace
 import io
 import json
 import os
@@ -15,8 +14,8 @@ from unittest.mock import MagicMock, patch
 
 from argus_avoidance.v33 import stationary_shadow as launcher, sweep_shadow as observer
 from argus_avoidance.v33.sweep_export import SweepExport
-from tests.test_sweep_shadow import Clock, packet as generic_packet, matched
-from tools.rehearse_sweep_socket import PROFILE, SyntheticCache
+from tests.test_sweep_shadow import Clock, ClockedSweepCache, packet as generic_packet, matched
+from tools.rehearse_sweep_socket import PROFILE
 
 
 ENDPOINT = Path('/run/argus-manual33/c1.sock')
@@ -495,8 +494,7 @@ class SharedTests(unittest.TestCase):
 @unittest.skipUnless(hasattr(socket, 'SO_PEERCRED') and hasattr(os, 'O_PATH'), 'Linux private socket')
 class LocalServiceTest(unittest.TestCase):
     def test_cached_scans_cross_real_private_socket_and_pid_check(self):
-        cache = SyntheticCache('baseline')
-        cache.acquire()
+        cache = ClockedSweepCache()
         with TemporaryDirectory() as tmp:
             directory = Path(tmp).resolve()
             endpoint = directory / 'c1.sock'
@@ -504,21 +502,13 @@ class LocalServiceTest(unittest.TestCase):
             profile.write_text(json.dumps(dict(lidar=launcher.C1_PORT, front_deg=PROFILE[0],
                                                sensor_x=PROFILE[1], sensor_y=PROFILE[2])))
             profile.chmod(0o600)
-            export = SweepExport(endpoint, lambda: (cache.latest, 42), PROFILE, source_port=launcher.C1_PORT)
+            export = SweepExport(endpoint, lambda: (cache(), 42), PROFILE, source_port=launcher.C1_PORT)
             export.start()
             try:
                 with self.assertRaises(observer.InvalidEndpoint):
                     observer.read_record(endpoint, time.monotonic() + .5, expected_pid=os.getpid() + 1)
-                def observe(*args, **opts):
-                    def wait(delay):
-                        previous_finish = cache.latest.finished
-                        cache.wait_then_acquire(delay)
-                        cache.latest = replace(cache.latest, started=previous_finish)
-                    opts['wait'] = wait
-                    return observer.observe(*args, **opts)
                 with (patch.object(launcher, 'manual_service_pid', return_value=os.getpid()),
-                      patch.object(launcher, 'C1Reader', side_effect=AssertionError('Unexpected serial')),
-                      patch.object(launcher, 'observe', observe)):
+                      patch.object(launcher, 'C1Reader', side_effect=AssertionError('Unexpected serial'))):
                     result = launcher.run(profile, manual_socket=endpoint, read_cache=True)
                 self.assertEqual(result['reason'], 'stationary_observations', result)
                 self.assertEqual(result['counts']['consecutive_registrations'], 11)

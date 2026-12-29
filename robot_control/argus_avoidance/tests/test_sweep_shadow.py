@@ -12,10 +12,12 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+from argus_avoidance.c1 import Sweep
 from argus_avoidance.rooms_v2 import ROOMS, Sensor
 from argus_avoidance.v3.sweep_data import record
 from argus_avoidance.v33 import sweep_shadow as shadow
 from argus_avoidance.v33.navigation import Navigation
+from tools.rehearse_sweep_socket import baseline_ranges
 
 
 class Clock:
@@ -27,6 +29,57 @@ class Clock:
 
     def wait(self, seconds):
         self.now += seconds
+
+
+class ClockedSweepCache:
+    """Model a latest-only C1 cache that advances independently of polling."""
+
+    PERIOD_NS = 100_000_000
+    NS_PER_SECOND = 1_000_000_000
+
+    def __init__(self, clock=time.monotonic_ns):
+        self.clock = clock
+        self.epoch = None
+        self.latest = None
+        self.ranges = baseline_ranges()
+
+    def __call__(self):
+        now = self.clock()
+        if self.epoch is None:
+            self.epoch = now
+        index = (now - self.epoch) // self.PERIOD_NS
+        sequence = index + 1
+        if self.latest is None or self.latest.sequence != sequence:
+            finish = self.epoch + index * self.PERIOD_NS
+            start = finish - self.PERIOD_NS
+            self.latest = Sweep(sequence, start / self.NS_PER_SECOND,
+                                finish / self.NS_PER_SECOND, self.ranges, 360)
+        return self.latest
+
+
+class ClockedSweepCacheTests(unittest.TestCase):
+    def test_publication_follows_absolute_revolution_boundaries(self):
+        epoch = 123_456_789_123_456
+        now = epoch - 500_000_000
+        cache = ClockedSweepCache(clock=lambda: now)
+        now = epoch
+        first = cache()
+        self.assertEqual(first.sequence, 1)
+        self.assertEqual(first.started, (epoch - 100_000_000) / 1_000_000_000)
+        self.assertEqual(first.finished, epoch / 1_000_000_000)
+        now = epoch + 99_999_999
+        self.assertIs(cache(), first)
+        now += 1
+        second = cache()
+        self.assertEqual(second.sequence, 2)
+        self.assertEqual(second.started, first.finished)
+        now = epoch + 106_000_000
+        self.assertIs(cache(), second)
+        now = epoch + 300_000_000
+        fourth = cache()
+        self.assertEqual(fourth.sequence, 4)
+        self.assertEqual(fourth.started, (epoch + 200_000_000) / 1_000_000_000)
+        self.assertGreater(fourth.started, second.finished)
 
 
 def packet(clock, sequence, *, generation='a' * 32, pose=None, age=.08, ranges=None, nodes=360):

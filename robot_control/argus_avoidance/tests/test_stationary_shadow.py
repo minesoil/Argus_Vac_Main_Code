@@ -10,11 +10,12 @@ from subprocess import CompletedProcess, TimeoutExpired
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from argus_avoidance.v33 import stationary_shadow as shadow
 from argus_avoidance.v33.sweep_export import encode_latest
 from argus_avoidance.rooms_v2 import ROOMS, Sensor
+from tests.test_sweep_shadow import ClockedSweepCache
 
 
 class StationaryShadowTests(unittest.TestCase):
@@ -302,25 +303,12 @@ class StationaryShadowTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(socket, 'SO_PEERCRED'), 'Linux private Unix sockets required')
     def test_fake_reader_sweeps_reach_observer_over_real_socket(self):
-        from tools.rehearse_sweep_socket import SyntheticCache
-
-        cache = SyntheticCache('baseline')
+        cache = ClockedSweepCache()
         reader = self.fake_reader()
-
-        def acquire():
-            cache.acquire()
-            reader.latest = (cache.latest if reader.latest is None else
-                             replace(cache.latest, started=reader.latest.finished))
-
-        reader.start.side_effect = acquire
-        original_observe = shadow.observe
-
-        def observe(fetch, **options):
-            return original_observe(fetch, wait=lambda _delay: acquire(), **options)
 
         with patch.object(shadow, 'C1Reader', return_value=reader), \
                 patch.object(shadow, 'services_inactive', return_value=True), \
-                patch.object(shadow, 'observe', observe), \
+                patch.object(type(reader), 'latest', new_callable=PropertyMock, side_effect=cache, create=True), \
                 patch.object(shadow, 'SweepExport', wraps=shadow.SweepExport) as export:
             report = self.run_fixture()
         self.assertEqual(report['reason'], 'stationary_observations', report)
