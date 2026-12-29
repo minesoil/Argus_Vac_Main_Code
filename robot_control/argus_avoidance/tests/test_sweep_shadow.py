@@ -100,6 +100,30 @@ class ObserverTests(unittest.TestCase):
                                   attempts=len(poses), seconds=3., clock=clock, wait=clock.wait,
                                   cancelled=cancelled, require_stationary=True)
 
+    def test_timestamp_gap_is_opt_in_and_cancellation_takes_precedence(self):
+        for options, cancel_second, reason, matches in (
+            ({}, False, 'acquisition_limit', 2),
+            ({'require_stationary': True}, False, 'acquisition_limit', 2),
+            ({'require_contiguous': True}, False, 'timestamp_gap', 1),
+            ({'require_contiguous': True}, True, 'cancelled', 1),
+        ):
+            with self.subTest(options=options, cancel_second=cancel_second):
+                clock = Clock()
+                sequences = iter((20, 21))
+                cancelled = False
+
+                def fetch(_deadline):
+                    nonlocal cancelled
+                    sequence = next(sequences)
+                    cancelled = cancel_second and sequence == 21
+                    return packet(clock, sequence)
+
+                with patch.object(shadow.Navigation, 'tick', return_value=matched(pose=(0., 0., 0.))) as tick:
+                    report = shadow.observe(fetch, attempts=2, seconds=3., clock=clock,
+                                            wait=clock.wait, cancelled=lambda: cancelled, **options)
+                self.assertEqual(report['termination'], reason)
+                self.assertEqual(tick.call_count, matches)
+
     def test_stationary_exact_bounds_and_wrapped_yaw(self):
         report = self.observe_stationary([
             matched(pose=(0., 0., 0.)), matched(pose=[.003, .004, math.radians(.5)]),

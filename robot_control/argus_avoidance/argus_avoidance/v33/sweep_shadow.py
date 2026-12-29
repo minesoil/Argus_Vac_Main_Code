@@ -201,9 +201,10 @@ def advisory_only(result):
 
 
 class Observer:
-    def __init__(self, expected_pose=None, *, require_stationary=False):
+    def __init__(self, expected_pose=None, *, require_stationary=False, require_contiguous=False):
         self.nav = self.generation = self.pose = None
         self.expected_pose = expected_pose
+        self.require_contiguous = require_contiguous
         self.last_sequence, self.last_finish = 0, -math.inf
         self.has_reference = self.last_accepted = False
         self.counts = Counter()
@@ -251,6 +252,10 @@ class Observer:
         if issue not in (None, 'incomplete'):
             return self.discard(issue)
         gap = self.last_sequence and sweep.sequence != self.last_sequence + 1
+        # Adjacent C1 revolutions share a boundary timestamp. Discarded
+        # revolutions leave a time gap without advancing the published sequence.
+        timestamp_gap = (self.require_contiguous and self.last_sequence
+                         and sweep.started > self.last_finish)
         self.generation, self.pose = frame.generation, frame.pose
         self.last_sequence, self.last_finish = sweep.sequence, sweep.finished
         if issue == 'incomplete':
@@ -259,6 +264,8 @@ class Observer:
             return self.discard('sequence_gap')
         if issue:
             return self.discard(issue)
+        if timestamp_gap:
+            return self.discard('timestamp_gap')
 
         try:
             if self.nav is None:
@@ -362,12 +369,14 @@ class Observer:
 
 
 def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
-            cancelled=lambda: False, expected_pose=None, stop_on_failure=False, require_stationary=False):
+            cancelled=lambda: False, expected_pose=None, stop_on_failure=False,
+            require_stationary=False, require_contiguous=False):
     if type(attempts) is not int or not 1 <= attempts <= MAX_ATTEMPTS:
         raise ValueError('Invalid pull count')
     if type(seconds) not in (int, float) or not 0 < seconds <= MAX_SECONDS:
         raise ValueError('Invalid runtime')
-    observer = Observer(expected_pose, require_stationary=require_stationary)
+    observer = Observer(expected_pose, require_stationary=require_stationary,
+                        require_contiguous=require_contiguous)
     end = clock() + seconds
     termination = 'acquisition_limit'
     try:
@@ -404,7 +413,7 @@ def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
             if ((stop_on_failure and status != 'processed')
                     or status in ('cancelled', 'generation_changed', 'invalid_endpoint',
                                   'navigation_error', 'navigation_stopped', 'profile_changed',
-                                  'sequence_regression', 'stationary_pose_change')):
+                                  'sequence_regression', 'stationary_pose_change', 'timestamp_gap')):
                 termination = status
                 break
             now = clock()

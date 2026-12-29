@@ -162,6 +162,7 @@ def observe_reader(reader, pose, cancelled):
         report = observe(
             fetch, attempts=SWEEP_ATTEMPTS, seconds=3.,
             cancelled=lambda: cancelled() or reader_failed(reader), require_stationary=True,
+            require_contiguous=True,
         )
     still_inactive = services_inactive()
     if cancelled():
@@ -251,7 +252,8 @@ def observe_manual_socket(path, pid, pose, cancelled):
             time.sleep(delay)
 
     return observe(fetch, attempts=SWEEP_ATTEMPTS, seconds=3., cancelled=cancelled,
-                   expected_pose=pose, stop_on_failure=True, require_stationary=True, wait=wait)
+                   expected_pose=pose, stop_on_failure=True, require_stationary=True,
+                   require_contiguous=True, wait=wait)
 
 
 def run_manual_socket(path, pose, read_cache, cancelled, *, manual_cert=None):

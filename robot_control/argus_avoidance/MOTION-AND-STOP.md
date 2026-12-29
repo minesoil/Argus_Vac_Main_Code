@@ -45,6 +45,32 @@ If the robot changes control sessions, a scan goes missing, the estimate
 drifts too far or the controller cannot be verified, keep the failed window.
 The [shared scanner guide](SHARED-C1.md) explains the individual reasons.
 
+### Why compare both scan numbers and times?
+
+Manual33 keeps just the newest completed scan in memory. Suppose the first
+scan finished 98 ms before we asked for it. With one scan every 100 ms, the
+second will appear in 2 ms and the third in 102 ms. Sleeping for another
+100 ms and waking 3 ms late would skip the second scan entirely.
+
+For the manual cache only, the [launcher](argus_avoidance/v33/stationary_shadow.py)
+can shorten the next wait when the scan finished at least 60 ms before it
+was served and took at most 105 ms to acquire. A poll it moves earlier
+allows at least 40 ms after receipt for the exporter. The original schedule
+still applies when it would already poll sooner. The 150 ms request budget
+and 300 ms age limit stay unchanged. An actual skipped number still ends
+the observation. An empty reply also ends it.
+
+The [C1 reader](argus_avoidance/c1.py) assigns numbers only to revolutions
+it publishes. A short or damaged revolution can disappear between scans 2
+and 3 while their numbers still look fine. For two adjacent intact scans,
+the same clock reading ends one and begins the next. Both stationary launch
+paths now check that exact shared boundary, starting with the second scan.
+The [reader test](tests/test_c1_continuity.py) shows a 65-point revolution
+leaving a 125 ms hole after the data travels through the same encoding and
+decoding as the real scanner. The observer reports `timestamp_gap` before
+navigation processes the later scan. Older recordings and generic observer
+tools can use different timing conventions and retain their previous behavior.
+
 ## 2. Compare two ways of measuring travel
 
 In [Navigation.tick](argus_avoidance/v33/navigation.py), imagine the scanner

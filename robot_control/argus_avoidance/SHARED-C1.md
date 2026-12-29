@@ -64,6 +64,7 @@ For a separate observation **after** activation, use the matching package direct
 | `invalid_packet` or `profile_changed` | Check the installed exporter, configured C1 port and mounting values. |
 | `generation_changed` or `manual_service_restarted` | The sample crossed a change in control or service identity. |
 | `incomplete`, `sequence_gap`, `socket_timeout` or a stale scan | Save the reason, counts and timing. Do not combine separate attempts. |
+| `timestamp_gap` | The next scan number was correct, but its start time did not join the previous finish. The C1 reader can discard a damaged revolution before numbering it. |
 | `stationary_pose_change` | Two estimated positions in the window differ by more than 5 mm or 0.5°. Inspect the maxima in `stationary`. |
 | `controller_stop_unverified` | At least one required controller status check failed. |
 | `controller_session_changed` | The stopped controller session changed across the window. |

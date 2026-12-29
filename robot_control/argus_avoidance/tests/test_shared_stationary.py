@@ -1,5 +1,6 @@
 """Isolated manual33 sharing tests. No controller, scanner or service is opened."""
 
+from dataclasses import replace
 import io
 import json
 import os
@@ -26,6 +27,9 @@ CERTIFICATE = Path('controller.crt')
 def packet(clock, sequence, *, source_port=launcher.C1_PORT, **kwargs):
     row = json.loads(generic_packet(clock, sequence, **kwargs))
     row.update(format=observer.MANUAL_FORMAT, source_port=source_port)
+    if 'age' not in kwargs:
+        row['sweep'].update(started=.98 + (sequence - 2) * .1,
+                            finished=.98 + (sequence - 1) * .1)
     return (json.dumps(row) + '\n').encode()
 
 
@@ -199,22 +203,48 @@ class SharedTests(unittest.TestCase):
         self.assertAlmostEqual(calls[1] - receipts[0], .025)
         self.assertEqual(result['reason'], 'unavailable')
 
-    def test_realistic_125ms_cache_only_credits_new_revolutions(self):
-        calls = []
+    def test_125ms_cache_checks_boundary_between_adjacent_sequences(self):
+        for hole in (0., .015):
+            with self.subTest(hole=hole):
+                calls = []
+                def fetch(clock):
+                    index = int((clock() - .97) / .125)
+                    calls.append(clock())
+                    row = json.loads(packet(clock, index + 1))
+                    previous_finish = .97 + (index - 1) * .125
+                    row['sweep'].update(started=previous_finish + hole,
+                                        finished=.97 + index * .125)
+                    return (json.dumps(row) + '\n').encode()
+
+                result = self.observe(fetch)
+                self.assertAlmostEqual(calls[1] - calls[0], .1)
+                self.assertAlmostEqual(calls[1] - .97, .13)
+                if hole:
+                    self.assertEqual(len(calls), 2)
+                    self.assertEqual(result['reason'], 'timestamp_gap')
+                    self.assertEqual(result['counts']['navigation_matched'], 1)
+                    self.assertEqual(result['timing']['max_sweep_ms'], 110.)
+                else:
+                    self.assertGreater(len(calls), 12)
+                    self.assertEqual(result['reason'], 'stationary_observations')
+                    self.assertEqual(result['counts']['consecutive_registrations'], 11)
+                    self.assertEqual(result['timing']['max_sweep_ms'], 125.)
+
+    def test_cache_rejects_unpublished_revolution_with_adjacent_sequences(self):
+        intervals = iter(((.802, .902), (1.002, 1.102)))
+        sequences = iter((1, 2))
+
         def fetch(clock):
-            index = int((clock() - .97) / .125)
-            calls.append(clock())
-            row = json.loads(packet(clock, index + 1))
-            row['sweep'].update(started=.86 + index * .125, finished=.97 + index * .125)
+            started, finished = next(intervals)
+            clock.wait(max(0., finished - clock()))
+            row = json.loads(packet(clock, next(sequences)))
+            row['sweep'].update(started=started, finished=finished)
             return (json.dumps(row) + '\n').encode()
+
         result = self.observe(fetch)
-        self.assertGreater(len(calls), 12)
-        self.assertAlmostEqual(calls[1] - calls[0], .1)
-        self.assertAlmostEqual(calls[1] - .97, .13)
-        self.assertEqual(result['reason'], 'stationary_observations')
-        self.assertEqual(result['counts']['localization_references'], 1)
-        self.assertEqual(result['counts']['consecutive_registrations'], 11)
-        self.assertEqual(result['timing']['max_sweep_ms'], 110.)
+        self.assertEqual(result['reason'], 'timestamp_gap')
+        self.assertEqual(result['counts']['attempts'], 2)
+        self.assertEqual(result['counts']['navigation_matched'], 1)
 
     def test_manual_cache_pose_breach_terminates_before_return_to_origin(self):
         sequences = iter(range(1, 13))
@@ -438,9 +468,9 @@ class SharedTests(unittest.TestCase):
             ('invalid_packet', lambda c: packet(c, 2, source_port='other')),
             ('invalid_packet', lambda c: packet(c, 2, source_port=None)),
             ('unavailable', lambda c: b''),
-            ('sequence_gap', lambda c: packet(c, 3)),
+            ('sequence_gap', lambda c: packet(c, 3, age=.08)),
             ('duplicate', lambda c: packet(c, 1, nodes=404)),
-            ('incomplete', lambda c: packet(c, 2, ranges=[None] + [2.] * 71)),
+            ('incomplete', lambda c: packet(c, 2, age=.08, ranges=[None] + [2.] * 71)),
             ('stale_or_clock', lambda c: packet(c, 2, age=.4)),
         ]:
             with self.subTest(reason=reason):
@@ -480,7 +510,11 @@ class LocalServiceTest(unittest.TestCase):
                 with self.assertRaises(observer.InvalidEndpoint):
                     observer.read_record(endpoint, time.monotonic() + .5, expected_pid=os.getpid() + 1)
                 def observe(*args, **opts):
-                    opts['wait'] = cache.wait_then_acquire
+                    def wait(delay):
+                        previous_finish = cache.latest.finished
+                        cache.wait_then_acquire(delay)
+                        cache.latest = replace(cache.latest, started=previous_finish)
+                    opts['wait'] = wait
                     return observer.observe(*args, **opts)
                 with (patch.object(launcher, 'manual_service_pid', return_value=os.getpid()),
                       patch.object(launcher, 'C1Reader', side_effect=AssertionError('Unexpected serial')),

@@ -1,6 +1,8 @@
 """Stationary launcher tests without a real serial connection."""
 
+from dataclasses import replace
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -134,9 +136,14 @@ class StationaryShadowTests(unittest.TestCase):
         sensor = Sensor(room, 37, 0.)
         real_observe = shadow.observe
         x, y, yaw = room.start
-        for last, shift in ((12, 0.), (11, 0.), (12, .012)):
+        for last, shift, gap in ((12, 0., False), (11, 0., False),
+                                 (12, .012, False), (12, 0., True)):
             frames = [sensor.sweep((x + (shift if i == 1 else 0.), y, yaw),
                                    i+1, 1. + i * .125) for i in range(12)]
+            for index in range(1, len(frames)):
+                previous_finish = frames[index - 1].finished
+                started = math.nextafter(previous_finish, math.inf) if gap and index == 1 else previous_finish
+                frames[index] = replace(frames[index], started=started)
             now = 1.
             reader = self.fake_reader(frames[0])
 
@@ -154,7 +161,7 @@ class StationaryShadowTests(unittest.TestCase):
             def observe(fetch, **options):
                 return real_observe(fetch, clock=lambda: now, wait=advance, **options)
 
-            with (self.subTest(last=last, shift=shift),
+            with (self.subTest(last=last, shift=shift, gap=gap),
                   patch.object(shadow, 'C1Reader', return_value=reader),
                   patch.object(shadow, 'services_inactive', return_value=True),
                   patch.object(shadow.time, 'monotonic', side_effect=lambda: now),
@@ -163,9 +170,14 @@ class StationaryShadowTests(unittest.TestCase):
                   patch.object(shadow, 'read_record', side_effect=read),
                   patch.object(shadow, 'observe', observe)):
                 report = self.run_fixture()
-                self.assertEqual(report['counts'].get('consecutive_registrations', 0), last-1 if not shift else 0)
+                self.assertEqual(report['counts'].get('consecutive_registrations', 0),
+                                 0 if shift or gap else last - 1)
                 self.assertNotIn('duplicate', report['counts'])
-                if shift:
+                if gap:
+                    self.assertEqual(report['reason'], 'timestamp_gap')
+                    self.assertEqual(report['counts']['attempts'], 2)
+                    self.assertEqual(report['counts']['navigation_matched'], 1)
+                elif shift:
                     self.assertEqual(report['reason'], 'stationary_pose_change')
                     self.assertEqual(report['counts']['attempts'], 2)
                     self.assertEqual(report['stationary']['count'], 2)
@@ -219,9 +231,10 @@ class StationaryShadowTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 reader = self.fake_reader(latest=object())
 
-                def observe(fetch, *, attempts, seconds, cancelled, require_stationary):
+                def observe(fetch, *, attempts, seconds, cancelled, require_stationary, require_contiguous):
                     self.assertEqual((attempts, seconds), (12, 3.))
                     self.assertIs(require_stationary, True)
+                    self.assertIs(require_contiguous, True)
                     self.assertFalse(cancelled())
                     reader.thread.is_alive.return_value = not disconnected
                     self.assertEqual(cancelled(), disconnected)
@@ -296,7 +309,8 @@ class StationaryShadowTests(unittest.TestCase):
 
         def acquire():
             cache.acquire()
-            reader.latest = cache.latest
+            reader.latest = (cache.latest if reader.latest is None else
+                             replace(cache.latest, started=reader.latest.finished))
 
         reader.start.side_effect = acquire
         original_observe = shadow.observe
