@@ -12,6 +12,45 @@ from tests.test_sweep_shadow import Clock, matched
 
 
 class TimingTests(unittest.TestCase):
+    def test_deadline_caps_first_and_last_socket_requests(self):
+        for limit, expected in ((1.02, [1.02]), (1.22, [1.15, 1.22, 1.22]),
+                                (8., [1.15, 1.16])):
+            with self.subTest(limit=limit):
+                clock = Clock()
+                deadlines = []
+
+                def fetch(deadline):
+                    deadlines.append(deadline)
+                    return b''
+
+                report = shadow.observe(fetch, attempts=12, seconds=.16 if limit == 8. else 3.,
+                                        clock=clock, wait=clock.wait, acquisition_deadline=limit)
+                self.assertEqual(len(deadlines), len(expected))
+                for actual, want in zip(deadlines, expected):
+                    self.assertAlmostEqual(actual, want)
+                self.assertEqual(report['termination'], 'time_limit')
+
+    def test_expired_or_invalid_deadline_never_reads_socket(self):
+        for limit, reason in ((1., 'time_limit'), (-1., 'time_limit'),
+                              (True, 'invalid_acquisition_deadline'),
+                              (float('inf'), 'invalid_acquisition_deadline'),
+                              (float('nan'), 'invalid_acquisition_deadline')):
+            with self.subTest(reason=reason):
+                def fetch(_):
+                    self.fail('Unexpected acquisition')
+
+                report = shadow.observe(fetch, attempts=12, seconds=3., clock=Clock(),
+                                        acquisition_deadline=limit)
+                self.assertEqual(report['termination'], reason)
+                self.assertNotIn('attempts', report['counts'])
+
+    def test_window_preserves_callable_contract(self):
+        accepted = []
+        window = launcher.ObservationWindow(lambda *row: accepted.append(row), 2.)
+        window(1, .88, .98)
+        self.assertEqual(accepted, [(1, .88, .98)])
+        self.assertEqual(window.deadline, 2.)
+
     def test_hook_reports_only_fresh_stationary_acceptances(self):
         for mode, termination, notifies in (
                 ('accepted', 'acquisition_limit', True),
@@ -47,20 +86,33 @@ class TimingTests(unittest.TestCase):
                 self.assertFalse(report['drive_enabled'])
 
     def test_scope_brackets_observation_and_final_checks_still_run(self):
+        for deadline in (None, 1.12):
+            with self.subTest(deadline=deadline):
+                self.check_scope_brackets_observation(deadline)
+
+    def check_scope_brackets_observation(self, acquisition_deadline):
         events = []
         clock = Clock()
+        deadlines = []
 
         @contextmanager
         def scope():
             events.append('enter')
             try:
-                yield lambda *row: events.append(row)
+                def accepted(*row):
+                    events.append(row)
+
+                if acquisition_deadline is None:
+                    yield accepted
+                else:
+                    yield launcher.ObservationWindow(accepted, acquisition_deadline)
             finally:
                 events.append('exit')
 
         def read(_, deadline, *, expected_pid):
             self.assertEqual(expected_pid, 17)
             self.assertLessEqual(deadline, clock() + shadow.REQUEST_SECONDS)
+            deadlines.append(deadline)
             events.append('read')
             return packet(clock, 1) if events.count('read') == 1 else b''
 
@@ -100,3 +152,5 @@ class TimingTests(unittest.TestCase):
         self.assertFalse(result['same_stopped_session'])
         self.assertEqual(result['counts']['accepted_observations'], 1)
         self.assertEqual(result['termination'], 'unavailable')
+        if acquisition_deadline is not None:
+            self.assertEqual(deadlines, [acquisition_deadline, acquisition_deadline])

@@ -98,6 +98,34 @@ class OnboardOverlap(unittest.TestCase):
         self.assertEqual(report["counts"]["proven_pairs"], 1)
         self.assertEqual(report["counts"]["ambiguous_pairs"], 1)
 
+    def test_wholly_contained_frames_count_by_reason_without_pair_credit(self):
+        sweeps = [Sweep(1, 0.0, 0.1), Sweep(2, 0.1, 0.2)]
+        frames = [
+            Frame(.01, .01, .02, 'reference'),
+            Frame(.08, .08, .09, 'clustered'),
+            Frame(.095, .09, .11, 'tracked', 2, 3),
+            Frame(.12, .12, .13, 'texture'),
+        ]
+        first, second = compare(sweeps, frames)['sweeps']
+        self.assertEqual(first['definite_frame_reasons'], {'reference': 1, 'clustered': 1})
+        self.assertEqual(second['definite_frame_reasons'], {'texture': 1})
+        self.assertEqual([first['definite_frames'], second['definite_frames']], [2, 1])
+        self.assertEqual([first['possible_frames'], second['possible_frames']], [3, 2])
+        self.assertEqual([first['proven_pairs'], second['proven_pairs']], [0, 0])
+
+    def test_startup_relative_to_readiness_preserves_clock_uncertainty(self):
+        sweeps = [Sweep(1, 35.1, 35.2)]
+        frames = [Frame(10., 35.02, 35.03, 'reference'),
+                  Frame(10.03, 35.05, 35.06, 'tracked', 1, 2)]
+        report = compare(sweeps, frames, ready_at=35.)
+        self.assertEqual(report['startup_timing'],
+                         {'first_scan_start_ms': 100.,
+                          'first_reference_bounds_ms': [20., 30.],
+                          'first_tracked_pair_completion_bounds_ms': [50., 60.]})
+        for invalid in (True, -1, '35', float('nan'), float('inf')):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                compare(sweeps, frames, ready_at=invalid)
+
     def test_exact_shared_boundary_belongs_to_next_sweep(self):
         sweeps = [Sweep(1, 0.0, 0.1), Sweep(2, 0.1, 0.2)]
         frames = [

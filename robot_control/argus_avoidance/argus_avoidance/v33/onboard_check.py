@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 import signal
 import threading
+import time
 
 from . import overlap, stationary_shadow
 
@@ -90,12 +91,14 @@ def camera_evidence(rows, termination):
     return frames, report
 
 
-def diagnostics(reason, lidar=None, camera=None, matches=None):
+def diagnostics(reason, lidar=None, camera=None, matches=None, *, camera_lead_ms=0,
+                budget_remaining_after_last_scan_ms=None):
     lidar = {} if lidar is None else lidar
     if camera is None:
         _, camera = camera_evidence((), 'not_started')
     return dict(
-        status='HOLD', drive_enabled=False, reason=reason,
+        status='HOLD', drive_enabled=False, reason=reason, camera_lead_ms=camera_lead_ms,
+        budget_remaining_after_last_scan_ms=budget_remaining_after_last_scan_ms,
         timing_basis='lidar_software_decode_and_camera_software_grab', unverified=list(UNVERIFIED),
         lidar=dict(reason=lidar.get('reason'), termination=lidar.get('termination'),
                    counts=lidar.get('counts', {}), timing=lidar.get('timing', {}),
@@ -105,17 +108,27 @@ def diagnostics(reason, lidar=None, camera=None, matches=None):
     )
 
 
-def run(profile, *, manual_socket, manual_cert, cancelled=lambda: False):
-    if cancelled():
-        return diagnostics('cancelled')
-    if profile is None or manual_socket is None or manual_cert is None:
+def run(profile, *, manual_socket, manual_cert, cancelled=lambda: False, camera_lead_ms=0):
+    if type(camera_lead_ms) is not int or camera_lead_ms not in (0, 200):
         return diagnostics('invalid_arguments')
+
+    deadline = last_scan_at = None
+
+    def finish(reason, lidar=None, camera=None, matches=None):
+        remaining = None if last_scan_at is None else round(1000 * (deadline - last_scan_at), 3)
+        return diagnostics(reason, lidar, camera, matches, camera_lead_ms=camera_lead_ms,
+                           budget_remaining_after_last_scan_ms=remaining)
+
+    if cancelled():
+        return finish('cancelled')
+    if profile is None or manual_socket is None or manual_cert is None:
+        return finish('invalid_arguments')
     try:
         pose = stationary_shadow.read_pose(profile)
     except SOURCE_ERRORS:
-        return diagnostics('invalid_private_profile')
+        return finish('invalid_private_profile')
     except KeyboardInterrupt:
-        return diagnostics('cancelled')
+        return finish('cancelled')
 
     sweeps = []
     camera = None
@@ -124,23 +137,35 @@ def run(profile, *, manual_socket, manual_cert, cancelled=lambda: False):
     lidar = None
 
     def accept_sweep(sequence, started, finished):
+        nonlocal last_scan_at
+        last_scan_at = time.monotonic()
         sweeps.append(overlap.Sweep(sequence, started, finished))
 
     @contextmanager
     def observation_scope():
-        nonlocal camera, camera_fault, camera_service
+        nonlocal camera, camera_fault, camera_service, deadline
         before = camera_service_identity()
+        deadline = time.monotonic() + 3.
         if before is None or cancelled():
             camera_service = 'unverified'
-            yield accept_sweep
+            yield stationary_shadow.ObservationWindow(accept_sweep, deadline)
             return
         cleanup = ExitStack()
         try:
             try:
                 camera = cleanup.enter_context(open_camera(cancelled))
+                if camera.deadline is not None:
+                    deadline = camera.deadline
+                if camera_lead_ms and camera.ready_at is not None:
+                    lead_until = min(camera.ready_at + camera_lead_ms / 1000, deadline)
+                    while not cancelled():
+                        remaining = lead_until - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(.01, remaining))
             except SOURCE_ERRORS:
                 camera_fault = 'startup_failed'
-            yield accept_sweep
+            yield stationary_shadow.ObservationWindow(accept_sweep, deadline)
         finally:
             try:
                 cleanup.close()
@@ -173,25 +198,25 @@ def run(profile, *, manual_socket, manual_cert, cancelled=lambda: False):
 
     camera_report['service_identity'] = camera_service
     if cancelled() or reason == 'cancelled' or termination == 'cancelled':
-        return diagnostics('cancelled', lidar, camera_report)
+        return finish('cancelled', lidar, camera_report)
     if reason != 'stationary_observations':
-        return diagnostics(reason, lidar, camera_report)
+        return finish(reason, lidar, camera_report)
     if lidar.get('same_stopped_session') is not True:
-        return diagnostics('controller_stop_unverified', lidar, camera_report)
+        return finish('controller_stop_unverified', lidar, camera_report)
     if len(sweeps) != stationary_shadow.SWEEP_ATTEMPTS:
-        return diagnostics('partial_lidar_timing', lidar, camera_report)
+        return finish('partial_lidar_timing', lidar, camera_report)
     if camera_service != 'same':
-        return diagnostics('camera_service_' + camera_service, lidar, camera_report)
+        return finish('camera_service_' + camera_service, lidar, camera_report)
     if camera_report['termination'] not in CAMERA_WINDOW_ENDS:
-        return diagnostics('camera_' + camera_report['termination'], lidar, camera_report)
+        return finish('camera_' + camera_report['termination'], lidar, camera_report)
     if any(status in camera_report['capture_counts'] for status in INVALID_CAMERA_TIMING):
-        return diagnostics('camera_timing_unverified', lidar, camera_report)
+        return finish('camera_timing_unverified', lidar, camera_report)
     if not frames:
-        return diagnostics('camera_feed_unavailable', lidar, camera_report)
+        return finish('camera_feed_unavailable', lidar, camera_report)
     try:
-        matches = overlap.compare(sweeps, frames)
+        matches = overlap.compare(sweeps, frames, ready_at=camera.ready_at)
     except (TypeError, ValueError, OverflowError):
-        return diagnostics('invalid_overlap_timing', lidar, camera_report)
+        return finish('invalid_overlap_timing', lidar, camera_report)
 
     if not matches['counts']['proven_pairs']:
         reason = 'overlap_unproven'
@@ -200,8 +225,8 @@ def run(profile, *, manual_socket, manual_cert, cancelled=lambda: False):
     else:
         reason = 'overlap_observed'
     if cancelled():
-        return diagnostics('cancelled', lidar, camera_report)
-    return diagnostics(reason, lidar, camera_report, matches)
+        return finish('cancelled', lidar, camera_report)
+    return finish(reason, lidar, camera_report, matches)
 
 
 def format_brief(report):
@@ -257,6 +282,8 @@ def main(argv=None):
     parser.add_argument('--manual-socket', type=Path, required=True)
     parser.add_argument('--manual-cert', type=Path, required=True)
     parser.add_argument('--read-cache', action='store_true', required=True)
+    parser.add_argument('--camera-lead-ms', choices=('0', '200'), default='0',
+                        help='Start LiDAR immediately or allow a 200 ms camera lead')
     parser.add_argument('--brief', action='store_true', help='Print a short plain-text report')
     args = parser.parse_args(argv)
 
@@ -265,9 +292,10 @@ def main(argv=None):
                 for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         report = run(args.profile, manual_socket=args.manual_socket,
-                     manual_cert=args.manual_cert, cancelled=cancelled.is_set)
+                     manual_cert=args.manual_cert, cancelled=cancelled.is_set,
+                     camera_lead_ms=int(args.camera_lead_ms))
     except KeyboardInterrupt:
-        report = diagnostics('cancelled')
+        report = diagnostics('cancelled', camera_lead_ms=int(args.camera_lead_ms))
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

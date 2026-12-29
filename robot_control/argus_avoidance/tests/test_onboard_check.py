@@ -24,6 +24,8 @@ class OnboardCheckTests(unittest.TestCase):
     def setUp(self):
         self.camera = type('Camera', (), {})()
         self.camera.rows = [frame(12345.020, 'reference'), frame(12345.040)]
+        self.camera.ready_at = 12345.
+        self.camera.deadline = 12348.
         self.camera.termination = 'window_closed'
         self.lidar = dict(reason='stationary_observations', termination='acquisition_limit',
                           same_stopped_session=True, counts={'accepted_observations': 12},
@@ -39,12 +41,16 @@ class OnboardCheckTests(unittest.TestCase):
         finally:
             self.events.append('camera_closed')
 
-    def run_mock(self, cancelled=lambda: False):
+    def run_mock(self, cancelled=lambda: False, *, camera_lead_ms=0):
         def guarded_window(path, pose, read_cache, stop, *, manual_cert, observation_scope):
             self.assertEqual((path, pose, read_cache, manual_cert), ('socket', (0, 0, 0), True, 'cert'))
             self.assertIs(stop, cancelled)
             self.events.append('precheck')
             with observation_scope() as accepted:
+                self.assertIsInstance(accepted, check.stationary_shadow.ObservationWindow)
+                if self.camera.deadline is not None and 'camera_open' in self.events:
+                    self.assertEqual(accepted.deadline, self.camera.deadline)
+                self.window_deadline = accepted.deadline
                 for index in range(self.lidar['counts']['accepted_observations']):
                     accepted(index, 12345. + index / 10, 12345. + (index + 1) / 10)
             self.events.append('postcheck')
@@ -54,15 +60,64 @@ class OnboardCheckTests(unittest.TestCase):
               patch.object(check.stationary_shadow, 'run_manual_socket', side_effect=guarded_window),
               patch.object(check, 'camera_service_identity', side_effect=self.camera_identity),
               patch.object(check, 'open_camera', side_effect=self.open_camera)):
-            report = check.run('profile', manual_socket='socket', manual_cert='cert', cancelled=cancelled)
+            report = check.run('profile', manual_socket='socket', manual_cert='cert', cancelled=cancelled,
+                               camera_lead_ms=camera_lead_ms)
         self.assertEqual(report['status'], 'HOLD')
         self.assertIs(report['drive_enabled'], False)
         return report
+
+    def test_opt_in_lead_waits_until_ready_plus_200_ms_or_deadline(self):
+        for requested, deadline, expected in ((0, 12348., 12345.), (200, 12348., 12345.2),
+                                              (200, 12345.05, 12345.05)):
+            with self.subTest(requested=requested, deadline=deadline):
+                self.camera.deadline = deadline
+                clock = Clock()
+                clock.wait(12345. - clock())
+                with (patch.object(check.time, 'monotonic', clock),
+                      patch.object(check.time, 'sleep', clock.wait)):
+                    report = self.run_mock(camera_lead_ms=requested)
+                self.assertAlmostEqual(clock(), expected)
+                self.assertEqual(report['camera_lead_ms'], requested)
+                self.assertEqual(report['budget_remaining_after_last_scan_ms'],
+                                 round(1000 * (deadline - expected), 3))
+
+    def test_cancelled_lead_leaves_no_overlap(self):
+        clock = Clock()
+        clock.wait(12345. - clock())
+        with (patch.object(check.time, 'monotonic', clock),
+              patch.object(check.time, 'sleep', clock.wait)):
+            report = self.run_mock(cancelled=lambda: clock() >= 12345.025, camera_lead_ms=200)
+        self.assertLess(clock(), 12345.2)
+        self.assertEqual(report['reason'], 'cancelled')
+        self.assertIsNone(report['overlap'])
+
+    def test_camera_startup_failure_retains_fallback_deadline(self):
+        self.camera.termination = 'startup_failed'
+        self.camera.ready_at = self.camera.deadline = None
+        clock = Clock()
+        clock.wait(12345. - clock())
+        with (patch.object(check.time, 'monotonic', clock),
+              patch.object(check.time, 'sleep', side_effect=clock.wait) as sleep):
+            report = self.run_mock(camera_lead_ms=200)
+        sleep.assert_not_called()
+        self.assertEqual(self.window_deadline, 12348.)
+        self.assertEqual(report['budget_remaining_after_last_scan_ms'], 3000.)
+        self.assertIsNone(report['overlap'])
+
+    def test_invalid_lead_never_opens_profile(self):
+        with patch.object(check.stationary_shadow, 'read_pose') as profile:
+            for invalid in (True, 200., '200', -200, 201, None):
+                with self.subTest(invalid=invalid):
+                    report = check.run('profile', manual_socket='socket', manual_cert='cert',
+                                       camera_lead_ms=invalid)
+                    self.assertEqual(report['reason'], 'invalid_arguments')
+        profile.assert_not_called()
 
     def test_camera_closes_before_postcheck_and_reports_only_derived_data(self):
         report = self.run_mock()
         self.assertEqual(self.events, ['precheck', 'camera_open', 'camera_closed', 'postcheck'])
         self.assertEqual(report['overlap']['counts']['proven_pairs'], 1)
+        self.assertEqual(report['overlap']['startup_timing']['first_scan_start_ms'], 0.)
         self.assertEqual(report['camera']['capture_counts']['observed'], 2)
         self.assertEqual(report['camera']['luma_range'], [41., 41.])
         encoded = json.dumps(report, allow_nan=False)
@@ -292,6 +347,19 @@ class OnboardCheckTests(unittest.TestCase):
                 self.assertEqual(check.main(argv + flags), 1)
             expected = check.format_brief(report) if flags else json.dumps(report)
             self.assertEqual(output.getvalue().strip(), expected)
+
+    def test_cli_only_accepts_literal_0_or_200(self):
+        args = ['--profile', 'profile', '--manual-socket', 'socket',
+                '--manual-cert', 'cert', '--read-cache', '--camera-lead-ms']
+        for invalid in ('true', '-200', '200.0', '+200', '0200', '100'):
+            with (self.subTest(invalid=invalid), patch.object(check, 'run') as run,
+                  patch('sys.stdout', new_callable=io.StringIO), self.assertRaises(SystemExit)):
+                check.main(args + [invalid])
+            run.assert_not_called()
+        with (patch.object(check, 'run', return_value=check.diagnostics('cancelled')) as run,
+              patch('sys.stdout', new_callable=io.StringIO)):
+            check.main(args + ['200'])
+        self.assertEqual(run.call_args.kwargs['camera_lead_ms'], 200)
 
     def test_cli_requires_all_arguments_and_reports_hold(self):
         for omitted in ('--profile', '--manual-socket', '--manual-cert', '--read-cache'):

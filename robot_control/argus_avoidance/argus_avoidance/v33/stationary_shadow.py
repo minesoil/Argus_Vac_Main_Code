@@ -1,7 +1,9 @@
 """Check stationary C1 sweeps without opening a motor controller."""
 
 import argparse
+from collections.abc import Callable
 from contextlib import ExitStack
+from dataclasses import dataclass
 import json
 import math
 import os
@@ -31,6 +33,17 @@ MAX_PROFILE_BYTES = 1024 * 1024
 SWEEP_ATTEMPTS = 12
 AGED_SWEEP_LAG_SECONDS = .060
 FAST_SWEEP_MAX_SECONDS = .105
+
+
+@dataclass(frozen=True)
+class ObservationWindow:
+    """A scan timing hook and optional absolute monotonic acquisition deadline."""
+
+    on_accepted: Callable[[int, float, float], None]
+    deadline: float | None = None
+
+    def __call__(self, sequence: int, started: float, finished: float) -> None:
+        self.on_accepted(sequence, started, finished)
 
 
 def read_pose(path):
@@ -205,7 +218,8 @@ def complete_stationary_evidence(evidence):
             and finite_number(rotation_deg) and 0 <= rotation_deg <= math.degrees(STATIONARY_RADIANS))
 
 
-def observe_manual_socket(path, pid, pose, cancelled, *, on_accepted=None):
+def observe_manual_socket(path, pid, pose, cancelled, *, on_accepted=None,
+                          acquisition_deadline=None):
     previous = None
     last_received = None
 
@@ -252,6 +266,8 @@ def observe_manual_socket(path, pid, pose, cancelled, *, on_accepted=None):
             time.sleep(delay)
 
     timing_hook = {} if on_accepted is None else {'on_accepted': on_accepted}
+    if acquisition_deadline is not None:
+        timing_hook['acquisition_deadline'] = acquisition_deadline
     return observe(fetch, attempts=SWEEP_ATTEMPTS, seconds=3., cancelled=cancelled,
                    expected_pose=pose, stop_on_failure=True, require_stationary=True,
                    require_contiguous=True, wait=wait, **timing_hook)
@@ -292,7 +308,10 @@ def run_manual_socket(path, pose, read_cache, cancelled, *, manual_cert=None,
         report = observe_manual_socket(path, pid, pose, cancelled)
     else:
         with observation_scope() as on_accepted:
-            report = observe_manual_socket(path, pid, pose, cancelled, on_accepted=on_accepted)
+            timing_hook = {'on_accepted': on_accepted}
+            if isinstance(on_accepted, ObservationWindow) and on_accepted.deadline is not None:
+                timing_hook['acquisition_deadline'] = on_accepted.deadline
+            report = observe_manual_socket(path, pid, pose, cancelled, **timing_hook)
     stopped_evidence = {'same_stopped_session': False} if manual_cert is not None else {}
     if cancelled() or report['termination'] == 'cancelled':
         return dict(report, reason='cancelled', **stopped_evidence)

@@ -1,6 +1,6 @@
 """Exercise the complete stationary pipeline with local, synthetic inputs."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from functools import partial
 import json
 import multiprocessing
@@ -30,7 +30,8 @@ def collect_pair(final_request, hang, outcome, emit, stopped):
 
 
 class OnboardPipelineTest(unittest.TestCase):
-    def run_pipeline(self, mode, *, combined, camera_outcome='normal', closing_epoch=7):
+    def run_pipeline(self, mode, *, combined, camera_outcome='normal', closing_epoch=7,
+                     lead_ms=None, cancel_lead=False):
         clock = Clock()
         requests = []
         tick_ages = []
@@ -42,6 +43,10 @@ class OnboardPipelineTest(unittest.TestCase):
         children = {child.pid for child in multiprocessing.active_children()}
         initial_epoch = 7
         final_index = 2 if mode in ('stale', 'request_limit', 'window_limit') else 12
+        end = 4. if lead_ms is None else 4.2
+
+        def cancelled():
+            return cancel_lead and clock() >= 1.45
 
         def read(path, deadline, *, expected_pid):
             self.assertEqual((path, expected_pid), (ENDPOINT, 17))
@@ -51,6 +56,9 @@ class OnboardPipelineTest(unittest.TestCase):
             if index == final_index:
                 final_request.set()
             row = json.loads(packet(clock, index))
+            if lead_ms is not None:
+                for boundary in ('started', 'finished'):
+                    row['sweep'][boundary] += .4 + lead_ms / 1000
             if mode == 'delayed_decode':
                 # Shift both decode boundaries while preserving the camera
                 # grabs. The physical times are absent from the actual packet.
@@ -66,7 +74,7 @@ class OnboardPipelineTest(unittest.TestCase):
 
         def wait(delay):
             if mode == 'window_limit':
-                clock.now = 3.94
+                clock.now = end - .06
             else:
                 clock.wait(delay)
 
@@ -91,11 +99,25 @@ class OnboardPipelineTest(unittest.TestCase):
                 self.assertIsNotNone(camera_sessions[0].termination)
             return closing_epoch
 
+        @contextmanager
         def open_camera(cancelled):
             self.assertEqual(epoch.call_count, 1)
+            if lead_ms is not None:
+                clock.now = 1.4
+                session = SimpleNamespace(deadline=end, ready_at=clock(), rows=[], termination=None)
+                camera_sessions.append(session)
+                try:
+                    yield session
+                finally:
+                    session.termination = 'cancelled' if cancelled() else 'window_closed'
+                return
             session = CameraSession(cancelled, collector=collector, stop_timeout=.5)
             camera_sessions.append(session)
-            return session
+            with session:
+                # The process uses real time for IPC. Publish the equivalent
+                # deadline in the fixture's scanner clock domain.
+                session.deadline = end
+                yield session
 
         with ExitStack() as stack:
             def stub(target, attr, **options):
@@ -114,31 +136,49 @@ class OnboardPipelineTest(unittest.TestCase):
             # Patch the launcher's clock binding, leaving real time available
             # for the spawned camera's startup and shutdown safeguards.
             stub(launcher, 'time', new=SimpleNamespace(monotonic=clock, sleep=wait))
+            stub(onboard_check, 'time', new=SimpleNamespace(monotonic=clock, sleep=clock.wait))
             stub(launcher, 'observe', new=partial(sweep_shadow.observe, clock=clock))
             stub(sweep_shadow.Navigation, 'tick', side_effect=tick)
             stub(onboard_check, 'camera_service_identity', return_value=(123, 'a' * 32), create=True)
             camera = stub(onboard_check, 'open_camera', side_effect=open_camera)
             args = dict(manual_socket=ENDPOINT, manual_cert=CERTIFICATE)
             if combined:
-                result = onboard_check.run(PROFILE_FILE, **args)
+                result = onboard_check.run(PROFILE_FILE, **args, cancelled=cancelled,
+                                           camera_lead_ms=lead_ms or 0)
                 camera.assert_called_once()
             else:
                 result = launcher.run(PROFILE_FILE, read_cache=True, **args)
                 camera.assert_not_called()
 
-        self.assertEqual(epoch.call_count, 2)
+        self.assertEqual(epoch.call_count, 1 if cancel_lead else 2)
         self.assertEqual(result['status'], 'HOLD')
         self.assertIs(result['drive_enabled'], False)
         self.assertFalse({child.pid for child in multiprocessing.active_children()} - children)
-        self.assertEqual(len(requests), final_index)
+        self.assertEqual(len(requests), 0 if cancel_lead else final_index)
         for sent, deadline in requests:
-            self.assertAlmostEqual(deadline, min(4., sent + .150))
-        if mode == 'window_limit':
-            self.assertAlmostEqual(requests[-1][1], 4.)
+            self.assertAlmostEqual(deadline, min(end, sent + .150))
+        if mode == 'window_limit' and requests:
+            self.assertAlmostEqual(requests[-1][1], end)
         if mode == 'stale':
             self.assertLess(tick_ages[0], .300)
             self.assertGreater(tick_ages[1], .300)
         return result, requests
+
+    def test_camera_deadline_caps_lidar_after_startup_and_optional_lead(self):
+        for lead_ms in (0, 200):
+            with self.subTest(lead_ms=lead_ms):
+                report, requests = self.run_pipeline('window_limit', combined=True, lead_ms=lead_ms)
+                self.assertAlmostEqual(requests[0][0], 1.4 + lead_ms / 1000)
+                self.assertEqual(report['reason'], 'socket_timeout')
+                self.assertEqual(report['lidar']['counts']['accepted_observations'], 1)
+
+    def test_cancellation_during_lead_prevents_cache_reads(self):
+        report, requests = self.run_pipeline(
+            'window_limit', combined=True, lead_ms=200, cancel_lead=True,
+        )
+        self.assertEqual(requests, [])
+        self.assertEqual(report['reason'], 'cancelled')
+        self.assertEqual(report['camera']['termination'], 'cancelled')
 
     def test_spawned_camera_and_lidar_share_the_guarded_window(self):
         cases = (

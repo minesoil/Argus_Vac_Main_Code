@@ -374,7 +374,8 @@ class Observer:
 
 def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
             cancelled=lambda: False, expected_pose=None, stop_on_failure=False,
-            require_stationary=False, require_contiguous=False, on_accepted=None):
+            require_stationary=False, require_contiguous=False, on_accepted=None,
+            acquisition_deadline=None):
     """Notify the optional nonblocking hook after a stationary sweep is accepted."""
     if type(attempts) is not int or not 1 <= attempts <= MAX_ATTEMPTS:
         raise ValueError('Invalid pull count')
@@ -383,6 +384,14 @@ def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
     observer = Observer(expected_pose, require_stationary=require_stationary,
                         require_contiguous=require_contiguous)
     end = clock() + seconds
+    if acquisition_deadline is not None:
+        try:
+            valid_deadline = finite_number(acquisition_deadline)
+        except OverflowError:
+            valid_deadline = False
+        if not valid_deadline:
+            return observer.summary('invalid_acquisition_deadline')
+        end = min(end, acquisition_deadline)
     termination = 'acquisition_limit'
     try:
         for attempt in range(attempts):

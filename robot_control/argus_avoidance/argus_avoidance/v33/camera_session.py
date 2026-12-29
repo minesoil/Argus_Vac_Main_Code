@@ -10,6 +10,7 @@ import time
 _MAX_ROWS = 100
 _MAX_ROW_BYTES = 512
 _POLL_INTERVAL = 0.025
+_WINDOW_SECONDS = 3.
 _NORMAL = {"window_closed", "acquisition_limit", "time_limit"}
 _COLLECTOR_TERMINATIONS = _NORMAL | {
     "capture_clock_unavailable", "clock_regression", "clock_unavailable",
@@ -18,7 +19,7 @@ _COLLECTOR_TERMINATIONS = _NORMAL | {
 _CHILD_TERMINATIONS = _COLLECTOR_TERMINATIONS | {"startup_failed", "collection_failed"}
 
 
-def _camera_worker(connection, collector):
+def _camera_worker(connection, collector, deadline):
     with connection:
         ready = False
         rows_sent = 0
@@ -37,11 +38,14 @@ def _camera_worker(connection, collector):
 
         try:
             if collector is None:
-                from .onboard_camera import collect as collector
+                from .onboard_camera import collect
 
             connection.sendall(b"R\n")
             ready = True
-            result = collector(emit, stopped)
+            if collector is None:
+                result = collect(emit, stopped, window_deadline=deadline)
+            else:
+                result = collector(emit, stopped)
             if result not in _COLLECTOR_TERMINATIONS:
                 result = "collection_failed"
         except Exception:
@@ -59,6 +63,8 @@ class CameraSession:
     def __init__(self, cancelled, *, collector=None, startup_timeout=2.5, stop_timeout=0.35):
         self.rows = []
         self.termination = None
+        self.deadline = None
+        self.ready_at = None
         self._cancelled = cancelled
         self._collector = collector
         self._startup_timeout = startup_timeout
@@ -66,7 +72,6 @@ class CameraSession:
         self._process = None
         self._connection = None
         self._buffer = bytearray()
-        self._ready = False
         self._eof = False
 
     def __enter__(self):
@@ -74,10 +79,11 @@ class CameraSession:
             if self._cancelled():
                 self.termination = "cancelled"
                 return self
-            deadline = time.monotonic() + self._startup_timeout
+            started = time.monotonic()
+            self.deadline = started + _WINDOW_SECONDS
             self._start()
             if self.termination is None:
-                self._await_ready(deadline)
+                self._await_ready(min(self.deadline, started + self._startup_timeout))
         except BaseException:
             self._close()
             raise
@@ -92,7 +98,7 @@ class CameraSession:
                 self._connection.setblocking(False)
                 self._process = multiprocessing.get_context("spawn").Process(
                     target=_camera_worker,
-                    args=(child_connection, self._collector),
+                    args=(child_connection, self._collector, self.deadline),
                     daemon=True,
                 )
                 self._process.start()
@@ -100,7 +106,7 @@ class CameraSession:
             self.termination = "startup_failed"
 
     def _await_ready(self, deadline):
-        while not self._ready and self.termination is None:
+        while self.ready_at is None and self.termination is None:
             if self._cancelled():
                 self.termination = "cancelled"
             elif self._eof:
@@ -145,9 +151,9 @@ class CameraSession:
     def _handle_message(self, message):
         if self.termination is not None:
             raise ValueError("message after camera termination")
-        if message == b"R" and not self._ready:
-            self._ready = True
-        elif message.startswith(b"D") and self._ready:
+        if message == b"R" and self.ready_at is None:
+            self.ready_at = time.monotonic()
+        elif message.startswith(b"D") and self.ready_at is not None:
             if len(self.rows) >= _MAX_ROWS or len(message) > _MAX_ROW_BYTES + 1:
                 raise ValueError("oversized camera data")
             row = json.loads(message[1:])
@@ -156,7 +162,8 @@ class CameraSession:
             self.rows.append(row)
         elif message.startswith(b"T"):
             result = message[1:].decode("ascii")
-            allowed = _CHILD_TERMINATIONS - {"startup_failed"} if self._ready else {"startup_failed"}
+            allowed = (_CHILD_TERMINATIONS - {"startup_failed"}
+                       if self.ready_at is not None else {"startup_failed"})
             if result not in allowed:
                 raise ValueError("invalid camera termination")
             self.termination = result

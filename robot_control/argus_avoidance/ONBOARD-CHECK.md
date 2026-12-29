@@ -24,6 +24,13 @@ direct scanner option, service restart or motor command. The check prints
 a summary and exits. Images, scan ranges, clock readings and service
 identifiers stay out of the report. Ctrl+C cancels the comparison.
 
+The normal check samples the C1 cache as soon as the camera worker is
+ready. The optional `--camera-lead-ms 200` comparison gives the camera
+200 ms before the first cache request. It waits for a fixed time even
+when tracking is poor. It never searches for a good frame. The three
+seconds include the camera process startup and any lead. Stop checks and
+cleanup surround acquisition and add time to the command.
+
 ## Read the result
 
 | Field in the short report | How to read it |
@@ -47,6 +54,26 @@ scan in order. A scan with a proven pair may also have ambiguous pairs.
 `overlap.counts.ambiguous_pairs` counts each uncertain pair once, even if
 it could belong to either of two adjacent scans. `overlap` is null when
 the comparison is unavailable.
+
+Use `overlap.startup_timing` to find a startup gap. Zero is when the main
+program received the camera worker's ready signal. A negative
+`first_scan_start_ms` means that the cached scan was already underway at
+that point. The two bounds for the first reference and first tracked
+pair describe grab timing, even if that pair spans a scan boundary.
+`budget_remaining_after_last_scan_ms` shows the time left at the last
+accepted scan.
+
+Each scan includes a count of frames that could fit and a separate count
+of frames that definitely fit. Only the latter contribute to
+`definite_frame_reasons`. A `clustered` result means the tracker found
+details in too small an area of the image to trust the fit. That can
+happen in a scan that also has a good pair. It does not by itself explain
+every missing pair.
+
+An exit code of 0 means a pair was observed without a recorded camera
+failure. It says nothing about drive readiness or how many scans had a
+pair. Code 1 includes partial camera coverage and failed observations.
+Check the printed reason. Code 2 means the arguments were invalid.
 
 ## Follow the code
 
@@ -79,7 +106,37 @@ rejected. Camera work has a separate limit of 100 attempts or three
 seconds, with 100 ms per request and a 50 ms freshness limit. A gap over
 60 ms breaks a track. Reading the same cached timestamp adds no evidence.
 A repeated image crop with a new timestamp is marked as a possible freeze.
-Setup, service checks and cleanup take additional time.
+The controller and service checks have their own time limits.
+
+## First comparison on the Orange Pi
+
+On 29 December 2026, [9c11ee2](https://github.com/minesoil/Argus_Vac_Main_Code/commit/9c11ee2f974b869868d1539615f5d4d6fb5dc710)
+ran in a separate directory on the Pi. The existing manual service owned
+the C1 throughout. These were 24 separate windows. We used the order
+A B B A B A A B three times to alternate between conditions. A is the
+LiDAR-only command and B also reads the camera.
+
+| Result | LiDAR only | LiDAR and camera |
+| --- | ---: | ---: |
+| Complete LiDAR windows | 11 / 12 | 11 / 12 |
+| Accepted scans across all attempts | 135 / 136 | 138 / 143 |
+| Median of each window's oldest accepted result | 183.326 ms | 184.737 ms |
+| Worst age after navigation | 235.400 ms | 224.757 ms |
+
+Window 16 in B ended with `navigation_stopped` after six accepted scans.
+Its partial counts earned no overlap. Window 17 in A stopped on an
+incomplete sweep after three accepted scans. The similar completion counts
+in this small sample cannot establish identical performance.
+
+Out of the 132 scans in the eleven complete B windows, **86 contained a
+confirmed pair, one was uncertain and 45 were missing**. The first scan
+had no confirmed pair in any window. The second had a pair in just two.
+Of the 110 remaining scans, 84 had a confirmed pair. Counting multiple pairs in the same scan,
+there were 152 confirmed pairs across all eleven windows.
+
+Across all twelve B windows there were 125 clustered fits. The largest
+tracked image change in a complete window was 1.28 pixels. These are
+camera observations. No drive trial occurred.
 
 ## Why Start is still on HOLD
 

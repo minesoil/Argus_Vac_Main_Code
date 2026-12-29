@@ -142,7 +142,7 @@ class _Tracker:
 
 
 def collect(emit, stopped, *, fetch=None, monotonic_ns=time.monotonic_ns,
-            raw_ns=None, sleep=time.sleep):
+            raw_ns=None, sleep=time.sleep, window_deadline=None):
     """Emit at most one bounded record per attempt in the camera child."""
     if stopped():
         return 'window_closed'
@@ -173,6 +173,8 @@ def collect(emit, stopped, *, fetch=None, monotonic_ns=time.monotonic_ns,
     last_grab = last_bounds = None
     try:
         end = clock.monotonic() + camera_health.MAX_SECONDS
+        if window_deadline is not None:
+            end = min(end, window_deadline)
         for index in range(camera_health.MAX_ATTEMPTS):
             if stopped():
                 return 'window_closed'
@@ -230,7 +232,7 @@ def collect(emit, stopped, *, fetch=None, monotonic_ns=time.monotonic_ns,
                     now = clock.monotonic()
                     if now >= following:
                         break
-                    sleep(min(_CLOCK_POLL_SECONDS, max(1e-6, following - now)))
+                    sleep(min(_CLOCK_POLL_SECONDS, following - now))
                     if not stopped():
                         clock.observe_raw()
                         if clock.monotonic() == now:

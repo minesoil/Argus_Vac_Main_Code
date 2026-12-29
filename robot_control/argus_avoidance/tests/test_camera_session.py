@@ -59,8 +59,12 @@ class CameraSessionTest(unittest.TestCase):
         self.assertFalse(children - self.original_children)
 
     def test_stopped_window_preserves_rows_in_order(self):
+        before = time.monotonic()
         with CameraSession(lambda: False, collector=collect_until_stopped) as camera:
             self.assertIsNone(camera.termination)
+            self.assertGreaterEqual(camera.deadline, before + 3)
+            self.assertLessEqual(camera.deadline - 3, camera.ready_at)
+            self.assertLessEqual(camera.ready_at, time.monotonic())
         self.assertEqual(camera.rows, [{"grab": 1}, {"grab": 2}])
         self.assertEqual(camera.termination, "window_closed")
 
@@ -81,10 +85,18 @@ class CameraSessionTest(unittest.TestCase):
     def test_failed_startup_is_reported(self):
         with patch("argus_avoidance.v33.camera_session.multiprocessing.get_context") as context:
             context.side_effect = OSError("spawn failed")
-            with CameraSession(lambda: False) as camera:
-                pass
+            with patch("argus_avoidance.v33.camera_session.time.monotonic", return_value=20):
+                with CameraSession(lambda: False) as camera:
+                    self.assertEqual(camera.deadline, 23)
+                    self.assertIsNone(camera.ready_at)
         self.assertEqual(camera.rows, [])
         self.assertEqual(camera.termination, "startup_failed")
+
+    def test_ready_timeout_cannot_outlast_acquisition_deadline(self):
+        with patch.object(CameraSession, "_start"), patch.object(CameraSession, "_await_ready") as wait:
+            with patch("argus_avoidance.v33.camera_session.time.monotonic", return_value=20):
+                with CameraSession(lambda: False, startup_timeout=10):
+                    wait.assert_called_once_with(23)
 
     def test_child_crash_before_first_row_is_reported(self):
         with CameraSession(lambda: False, collector=exit_without_row) as camera:

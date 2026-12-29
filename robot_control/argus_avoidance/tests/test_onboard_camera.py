@@ -2,11 +2,13 @@
 
 import json
 import unittest
+from unittest.mock import MagicMock, patch
 
 import cv2
 import numpy as np
 
 from argus_avoidance.v33 import onboard_camera
+from argus_avoidance.v33.camera_session import _camera_worker
 from argus_avoidance.v33.point_observer import WatchdogUnavailable
 from tests.test_camera_health import encode
 from tests.test_passive_preflight import snapshot
@@ -298,3 +300,37 @@ class CameraCollectionTests(unittest.TestCase):
         result, records = self.run_collector(timer, delayed_failure)
         self.assertEqual((result, len(records)), ('time_limit', 30))
         self.assertEqual(timer.now, 4_000_000_000)
+
+    def test_shared_deadline_caps_requests_and_polling(self):
+        for request_duration in (0, .05):
+            with self.subTest(request_duration=request_duration):
+                timer = Clock()
+                records = []
+                requests = []
+
+                def fetch(deadline):
+                    requests.append(deadline)
+                    timer.sleep(min(request_duration, deadline - timer.monotonic() / 1e9))
+                    raise TimeoutError()
+
+                result = onboard_camera.collect(
+                    records.append, lambda: False, fetch=fetch, monotonic_ns=timer.monotonic,
+                    raw_ns=timer.raw, sleep=timer.sleep, window_deadline=1.011)
+                self.assertEqual(result, 'time_limit')
+                self.assertEqual(requests, [1.011])
+                self.assertEqual(timer.now, 1_011_000_000)
+
+    def test_expired_shared_deadline_skips_acquisition(self):
+        timer = Clock()
+        result = onboard_camera.collect(
+            lambda _: self.fail('unexpected row'), lambda: False,
+            fetch=lambda _: self.fail('unexpected fetch'), monotonic_ns=timer.monotonic,
+            raw_ns=lambda: self.fail('unexpected raw clock read'), sleep=timer.sleep,
+            window_deadline=1)
+        self.assertEqual(result, 'time_limit')
+
+    def test_worker_passes_the_shared_deadline_to_real_collector(self):
+        connection = MagicMock()
+        with patch.object(onboard_camera, 'collect', return_value='time_limit') as collect:
+            _camera_worker(connection, None, 5.25)
+        self.assertEqual(collect.call_args.kwargs, {'window_deadline': 5.25})

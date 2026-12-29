@@ -79,7 +79,7 @@ def _inside(sweep: Sweep, frame: Frame) -> bool:
     return sweep.started <= frame.earliest and frame.latest < sweep.finished
 
 
-def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame]) -> dict:
+def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame], *, ready_at=None) -> dict:
     """Report overlap between LiDAR decode windows and bounded camera grabs.
 
     Grabs are in the raw clock and their closed bounds are in the sweep clock.
@@ -95,12 +95,18 @@ def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame]) -> dict:
     _validate_sweeps(sweeps)
     _validate_frames(frames)
 
+    if ready_at is not None and (not _finite_number(ready_at) or ready_at < 0):
+        raise ValueError('invalid camera ready time')
+
     frame_reasons = Counter(frame.reason for frame in frames)
-    sweep_reports = [
-        dict(sequence=sweep.sequence, status='missing', proven_pairs=0,
-             ambiguous_pairs=0, possible_frames=sum(_touches(sweep, frame) for frame in frames))
-        for sweep in sweeps
-    ]
+    sweep_reports = []
+    for sweep in sweeps:
+        definite = Counter(frame.reason for frame in frames if _inside(sweep, frame))
+        sweep_reports.append(dict(
+            sequence=sweep.sequence, status='missing', proven_pairs=0, ambiguous_pairs=0,
+            possible_frames=sum(_touches(sweep, frame) for frame in frames),
+            definite_frames=sum(definite.values()), definite_frame_reasons=dict(definite),
+        ))
     counts = dict(
         sweeps=len(sweeps), frames=len(frames),
         tracking_failures=len(frames) - frame_reasons['reference'] - frame_reasons['tracked'],
@@ -108,6 +114,8 @@ def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame]) -> dict:
         proven_sweeps=0, ambiguous_sweeps=0, missing_sweeps=0,
     )
     pixel_changes = []
+    first_reference = next((frame for frame in frames if frame.reason == 'reference'), None)
+    first_completion = None
     previous = None
     for frame in frames:
         if frame.reason != 'tracked':
@@ -120,6 +128,8 @@ def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame]) -> dict:
             previous = None
             continue
 
+        if first_completion is None:
+            first_completion = frame
         counts['pairs'] += 1
         pixel_changes.append(dict(dx_px=frame.dx_px, dy_px=frame.dy_px))
         possible = []
@@ -146,6 +156,22 @@ def compare(sweeps: Iterable[Sweep], frames: Iterable[Frame]) -> dict:
         elif report['ambiguous_pairs']:
             report['status'] = 'ambiguous'
         counts[report['status'] + '_sweeps'] += 1
-    return dict(status='HOLD', drive_enabled=False, rest_verified=False,
-                counts=counts, frame_reasons=dict(frame_reasons),
-                sweeps=sweep_reports, pixel_changes=pixel_changes)
+    result = dict(status='HOLD', drive_enabled=False, rest_verified=False,
+                  counts=counts, frame_reasons=dict(frame_reasons),
+                  sweeps=sweep_reports, pixel_changes=pixel_changes)
+    if ready_at is not None:
+        def relative_ms(stamp):
+            relative = 1000 * (stamp - ready_at)
+            if not isfinite(relative):
+                raise ValueError('invalid relative timing')
+            return round(relative, 3)
+
+        def bounds(frame):
+            return [relative_ms(frame.earliest), relative_ms(frame.latest)] if frame else None
+
+        result['startup_timing'] = dict(
+            first_scan_start_ms=relative_ms(sweeps[0].started) if sweeps else None,
+            first_reference_bounds_ms=bounds(first_reference),
+            first_tracked_pair_completion_bounds_ms=bounds(first_completion),
+        )
+    return result
