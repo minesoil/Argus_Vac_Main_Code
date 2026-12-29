@@ -212,11 +212,13 @@ class TestVideoConnection(unittest.TestCase):
             client.request("GET", "/control.js")
             self.assertIn(b"presentFrame", client.getresponse().read())
             self.assertIs(first, client.sock)
-            client.request("POST", "/drive", body=b"{}")
+            # Wait for rejection before sending the declared body.
+            client.request("POST", "/drive", headers={"Content-Length": "2"})
             reply = client.getresponse()
             self.assertEqual(reply.status, 401)
             self.assertTrue(reply.will_close)
             reply.read()
+            self.assertIsNone(client.sock)
         finally:
             client.close()
             server.shutdown()
