@@ -53,6 +53,7 @@ def main():
             run([compiler, "-std=c++17", "-I", str(sketch_tests / "stubs"),
                  str(sketch_tests / "sketch_check.cpp"), "-o", str(binary)], MEGA)
             run([str(binary)], MEGA)
+            run([sys.executable, "-B", str(sketch_tests / "check_stop_link.py")], MEGA)
     except subprocess.CalledProcessError as error:
         print(f"Offline check failed with exit code {error.returncode}.", file=sys.stderr)
         return error.returncode
