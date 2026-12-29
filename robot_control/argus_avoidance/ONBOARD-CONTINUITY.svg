@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+<title id="title">Eight of 25 covered scan boundaries shared a run of camera fits</title>
+<desc id="desc">Four stopped windows. Links reached both scans at 2 of 8, 1 of 5, 4 of 6 and 1 of 6 covered boundaries. In window 5 scans 4 through 10 were covered, in separate groups of three, three and one. This does not establish wheel motion.</desc>
+<rect width="1120" height="540" fill="white"/>
+<text x="38" y="38" font-size="15" fill="#04685c" font-weight="700" text-anchor="start" letter-spacing="1.5">ARGUS VAC   /   CAMERA AND LIDAR</text>
+<text x="1082" y="38" font-size="15" fill="#506679" font-weight="700" text-anchor="end" letter-spacing="1">30 DEC 2026    ·    HOLD</text>
+<text x="38" y="85" font-size="36" fill="#132d3d" font-weight="700" text-anchor="start" letter-spacing="0">Two covered scans can hide a restart</text>
+<text x="38" y="119" font-size="20" fill="#506679" font-weight="400" text-anchor="start" letter-spacing="0">Both scans had a match at 25 boundaries. Only eight shared an unbroken sequence of accepted fits.</text>
+<text x="38" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="start" letter-spacing="0">Window</text>
+<text x="990" y="169" font-size="15" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">Linked / both covered</text>
+<text x="166" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">1</text>
+<text x="230" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">2</text>
+<text x="294" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">3</text>
+<text x="358" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">4</text>
+<text x="422" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">5</text>
+<text x="486" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">6</text>
+<text x="550" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">7</text>
+<text x="614" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">8</text>
+<text x="678" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">9</text>
+<text x="742" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">10</text>
+<text x="806" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">11</text>
+<text x="870" y="169" font-size="16" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">12</text>
+<g data-window="2">
+<text x="67" y="216" font-size="22" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">2</text>
+<rect x="146" y="190" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="166" y="215" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<g data-after="2" data-kind="restart">
+<path d="M256 216l5 -14 M263 216l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="210" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="230" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="3" data-kind="restart">
+<path d="M320 216l5 -14 M327 216l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="274" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="294" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="4" data-kind="restart">
+<path d="M384 216l5 -14 M391 216l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="338" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="358" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="5" data-kind="restart">
+<path d="M448 216l5 -14 M455 216l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="402" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="422" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="466" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="486" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="530" y="190" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="550" y="215" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<g data-after="8" data-kind="restart">
+<path d="M640 216l5 -14 M647 216l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="594" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="614" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="9" data-kind="link">
+<path d="M696 209h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="658" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="678" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="10" data-kind="link">
+<path d="M760 209h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="722" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="742" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="11" data-kind="restart">
+<path d="M832 216l5 -14 M839 216l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="786" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="806" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="850" y="190" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="870" y="215" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<text x="990" y="216" font-size="21" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">2 / 8</text>
+</g>
+<g data-window="3">
+<text x="67" y="276" font-size="22" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">3</text>
+<rect x="146" y="250" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="166" y="275" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="210" y="250" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="230" y="275" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="274" y="250" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="294" y="275" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<g data-after="4" data-kind="link">
+<path d="M376 269h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="338" y="250" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="358" y="275" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="5" data-kind="restart">
+<path d="M448 276l5 -14 M455 276l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="402" y="250" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="422" y="275" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="6" data-kind="restart">
+<path d="M512 276l5 -14 M519 276l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="466" y="250" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="486" y="275" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="7" data-kind="restart">
+<path d="M576 276l5 -14 M583 276l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="530" y="250" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="550" y="275" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="594" y="250" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="614" y="275" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="658" y="250" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="678" y="275" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="722" y="250" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="742" y="275" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<g data-after="11" data-kind="restart">
+<path d="M832 276l5 -14 M839 276l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="786" y="250" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="806" y="275" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="850" y="250" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="870" y="275" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<text x="990" y="276" font-size="21" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">1 / 5</text>
+</g>
+<g data-window="5">
+<text x="67" y="336" font-size="22" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">5</text>
+<rect x="146" y="310" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="166" y="335" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="210" y="310" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="230" y="335" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="274" y="310" width="40" height="38" fill="#ffedbc" rx="5"/>
+<text x="294" y="335" font-size="18" fill="#785300" font-weight="700" text-anchor="middle" letter-spacing="0">?</text>
+<g data-after="4" data-kind="link">
+<path d="M376 329h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="338" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="358" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="5" data-kind="link">
+<path d="M440 329h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="402" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="422" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="6" data-kind="restart">
+<path d="M512 336l5 -14 M519 336l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="466" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="486" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="7" data-kind="link">
+<path d="M568 329h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="530" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="550" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="8" data-kind="link">
+<path d="M632 329h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="594" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="614" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="9" data-kind="restart">
+<path d="M704 336l5 -14 M711 336l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="658" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="678" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="722" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="742" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="786" y="310" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="806" y="335" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="850" y="310" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="870" y="335" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<text x="990" y="336" font-size="21" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">4 / 6</text>
+</g>
+<g data-window="8">
+<text x="67" y="396" font-size="22" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">8</text>
+<rect x="146" y="370" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="166" y="395" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="210" y="370" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="230" y="395" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<rect x="274" y="370" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="294" y="395" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<g data-after="4" data-kind="link">
+<path d="M376 389h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+</g>
+<rect x="338" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="358" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="5" data-kind="restart">
+<path d="M448 396l5 -14 M455 396l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="402" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="422" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="466" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="486" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="530" y="370" width="40" height="38" fill="#ecf0f2" rx="5"/>
+<text x="550" y="395" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<g data-after="8" data-kind="restart">
+<path d="M640 396l5 -14 M647 396l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="594" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="614" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="9" data-kind="restart">
+<path d="M704 396l5 -14 M711 396l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="658" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="678" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="10" data-kind="restart">
+<path d="M768 396l5 -14 M775 396l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="722" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="742" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<g data-after="11" data-kind="restart">
+<path d="M832 396l5 -14 M839 396l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+</g>
+<rect x="786" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="806" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<rect x="850" y="370" width="40" height="38" fill="#dbf0e8" rx="5"/>
+<text x="870" y="395" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<text x="990" y="396" font-size="21" fill="#132d3d" font-weight="700" text-anchor="middle" letter-spacing="0">1 / 6</text>
+</g>
+<path d="M38 428H1082" stroke="#d9e3e6" stroke-width="1.5"/>
+<rect x="39" y="447" width="30" height="30" fill="#dbf0e8" rx="5"/>
+<text x="54" y="468" font-size="18" fill="#04685c" font-weight="700" text-anchor="middle" letter-spacing="0">✓</text>
+<text x="79" y="468" font-size="17" fill="#506679" font-weight="400" text-anchor="start" letter-spacing="0">Covered</text>
+<rect x="197" y="447" width="30" height="30" fill="#ecf0f2" rx="5"/>
+<text x="212" y="468" font-size="18" fill="#506679" font-weight="700" text-anchor="middle" letter-spacing="0">–</text>
+<text x="237" y="468" font-size="17" fill="#506679" font-weight="400" text-anchor="start" letter-spacing="0">Missing</text>
+<rect x="343" y="447" width="30" height="30" fill="#ffedbc" rx="5"/>
+<text x="358" y="468" font-size="18" fill="#785300" font-weight="700" text-anchor="middle" letter-spacing="0">?</text>
+<text x="383" y="468" font-size="17" fill="#506679" font-weight="400" text-anchor="start" letter-spacing="0">Uncertain</text>
+<path d="M538 462h28" stroke="#04685c" stroke-width="5" stroke-linecap="round"/>
+<text x="577" y="468" font-size="17" fill="#506679" font-weight="400" text-anchor="start" letter-spacing="0">Unbroken sequence</text>
+<path d="M831 469l5 -14 M838 469l5 -14" stroke="#a23f26" stroke-width="2.7" stroke-linecap="round"/>
+<text x="858" y="468" font-size="17" fill="#506679" font-weight="400" text-anchor="start" letter-spacing="0">Restart between fits</text>
+<text x="38" y="514" font-size="18" fill="#132d3d" font-weight="700" text-anchor="start" letter-spacing="0">Window 5</text>
+<text x="150" y="514" font-size="18" fill="#132d3d" font-weight="400" text-anchor="start" letter-spacing="0">Seven scans in a row had coverage. The longest unbroken sequence covered three.</text>
+</svg>

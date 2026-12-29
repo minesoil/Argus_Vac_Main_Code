@@ -181,3 +181,115 @@ python3 -B -m unittest -q tests.test_pair_diagnostics tests.test_manual33
 
 The published evidence contains no raw camera images, scan ranges,
 credentials or private connection settings.
+
+## 01:23–01:45 · From pictures to reports
+
+The first camera tests stopped at the collector. The report tests supplied
+prepared rows. Two [new integration tests](tests/test_pair_pipeline.py)
+feed generated native JPEGs through the actual decoder, tracker, collector
+and report, with fake service inputs, scan times and clocks. A repeated
+crop after a gap stayed suspect. A broken JPEG reset the reference while
+a duplicate poll preserved it. A fixture initially touched a scan boundary.
+The collector rounds its timing bounds outward. Moving the test boundary
+10 ms earlier made this a definite case. No timing rule changed.
+
+Four deliberate in-memory changes each failed a new assertion. They kept
+a stale reference, dropped a reference on a duplicate, forgot a repeated
+crop or erased the new reference label. A build comparison alone can miss
+an error shared by both builds.
+
+### When Stop has no reply
+
+The [Python test](../firmware/mega/ArgusMega33/tests/check_stop_link.py)
+now exchanges the actual protocol bytes with the
+[host sketch fixture](../firmware/mega/ArgusMega33/tests/sketch_fixture.cpp).
+Python and the host sketch exchange bytes through local pipes. The serial
+adapter, stepper objects, memory and clock are simulated. This tests the
+repository version of the client. It makes no prediction of hardware lag.
+
+| Simulated case | Host confirmed Stop | Step rates at host return | 349 ms after Drive | 350 ms after Drive |
+| --- | --- | --- | --- | --- |
+| Request and reply delivered | Yes | Zero | Zero | Zero |
+| Request lost | No | Nonzero | Nonzero | Zero |
+| Request terminator lost | No | Nonzero | Nonzero | Zero |
+| Reply alone lost | No | Zero | Zero | Zero |
+| Request arrived after host timeout | No | Nonzero | Zero | Zero |
+| Reply available 1 µs before deadline | Yes | Zero | Zero | Zero |
+| Reply first available at deadline | No | Zero | Zero | Zero |
+| Reply scheduled 1 µs after deadline | No | Zero | Zero | Zero |
+
+Drive was accepted at virtual 10 ms. The host requested Stop at 50 ms
+and waited at most 150 ms on the simulated link. The delayed request
+arrived at 230 ms. The separate 350 ms lease starts at the last accepted
+Drive, and the sketch must run its loop to enforce it. The rate columns
+refer to software commands. None measures wheel speed.
+
+**Did the missing reply ever exist?** Before dropping the reply, the test
+checks its identity, sequence, zero targets and both rates at print time.
+Suppressing the print first causes the test to fail as intended.
+
+**Could the sketch just be rejecting a duplicate?** A first check replayed
+a previously used Drive after expiry. An independent reviewer proposed
+testing the next unused sequence sooner. In 16 matched controls, that next
+frame was accepted without Stop and refused after acknowledged Stop,
+before the old lease would have expired.
+
+The [maintained suite](../check_offline.py) passed on a clean export of
+[e0325f0](https://github.com/minesoil/Argus_Vac_Main_Code/commit/e0325f0ddd12f214bea807fb17e404bba7d2b082).
+Windows ran 1,087 Python tests, with 1,072 passes and 15 platform skips.
+Both browser suites, the five earlier C++ checks and the 64 joint Stop
+cases passed. The 64 cases cross the eight rows, four signed wheel inputs
+and two clock origins, one crossing the millisecond counter rollover.
+The earlier Pi checks covered the 15 Windows skips. The additional tests
+ran on the PC only.
+
+### Which scans were connected?
+
+This follow-up used only the four recorded candidate windows. Form a
+sequence by joining accepted pairs that share an endpoint frame. Label
+each sequence with the scans containing at least one of its definite
+tracked pairs. Count an adjacent boundary only once even if several pairs
+support it. An uncertain scan contributes no definite pair.
+
+| Window | Both scans covered | Same sequence | Separate sequences |
+| --- | ---: | ---: | ---: |
+| 2 | 8 | 2 | 6 |
+| 3 | 5 | 1 | 4 |
+| 5 | 6 | 4 | 2 |
+| 8 | 6 | 1 | 5 |
+| **All** | **25** | **8** | **17** |
+
+The other 19 boundaries lacked coverage on at least one side. In all
+17 separate cases a clustered fit and a reference reset appeared between
+the credited pairs. The longest run of covered scans was seven. A single
+sequence of successful fits covered at most three in a row.
+[See the four windows](ONBOARD-PAIRS.md#can-two-covered-scans-share-one-track).
+The [image tracker](argus_avoidance/v33/camera_motion.py) selects features
+again on each step. These data cannot establish continuous odometry.
+
+## 01:46–01:52 · When the collector returns after its deadline
+
+A PC stream took 3,007.654 ms to return during a synthetic test with a
+three-second acquisition budget. Elapsed time alone cannot identify
+which stage delayed that return. We tested the decisions separately
+using virtual clocks, generated JPEGs and fake scan packets.
+
+| Virtual input | Cases | Result |
+| --- | ---: | --- |
+| Second camera read, six delay locations | 30 | 13 observed, 17 rejected as late or future |
+| Grab 1 µs before, at or 1 µs after the limit, arriving 3 ms later | 3 | All rejected |
+| Receipt, navigation or callback on one scan | 15 | 3 early controls, 12 deadline terminations |
+| Same three delays on scan 12, with a known pair in scan 1 | 15 | 3 early controls kept the pair, all 12 late or exact cases withheld comparison |
+
+The [camera sampler](argus_avoidance/v33/camera_health.py) checks
+timing at receipt, decode, fit and image statistics. An earlier capture
+that passed those checks can still be delivered after the cutoff. No
+grab at or after the cutoff earned a pair in these cases. There is no
+guarantee that the whole process exits in three seconds.
+
+**A count of 12 is insufficient.** Four delayed callbacks left the
+[observer](argus_avoidance/v33/sweep_shadow.py) with all twelve scans
+and a time-limit termination. The [stationary check](argus_avoidance/v33/stationary_shadow.py)
+classified the window as partial. The combined check withheld overlap,
+including the otherwise valid pair in scan 1. These PC tests do not
+establish sensor or USB latency.

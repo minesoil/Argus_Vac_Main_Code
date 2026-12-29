@@ -44,6 +44,27 @@ window 5, scan 3. The scan started at +3.770 ms relative to camera readiness.
 Frame 1 could have arrived between +0.277 and +4.601 ms. Even with a good
 track to frame 2, the first grab could have preceded the scan.
 
+## Can two covered scans share one track?
+
+Sometimes. The four candidate windows had 44 boundaries between adjacent
+scans. At 25 of those boundaries, both scans contained a definite tracked
+pair. Only **8 of 25** had a sequence of accepted fits connecting those
+pairs without a restart.
+
+![Window 5 has seven consecutive covered scans in groups of three, three and one. Scan 12 was also covered.](ONBOARD-CONTINUITY.svg)
+
+In window 5, every scan from 4 to 10 counted. A sequence through frames
+4–14 covered scans 4–6. The next sequence, frames 18–27, covered scans
+7–9. Frames 29–30 covered scan 10. Counting seven consecutive covered
+scans hides the two interruptions. Scan 12 brought the window total
+to eight.
+
+Each link requires consecutive accepted fits that share an endpoint
+frame. A fit can cross a scan boundary and link two pairs without earning
+either scan credit itself. The tracker selects features again for each
+fit. A link cannot establish that the same physical feature stayed in
+view or that Argus travelled a measured distance.
+
 ## Did reporting add delay?
 
 Eight separate stopped windows ran in order A B B A B A A B. A used
@@ -91,10 +112,12 @@ still makes the decision. [Follow the tests](tests/test_pair_diagnostics.py).
 
 ## Before the first autonomous run
 
-The Mega requested zero speed from both stepper objects before it printed
-the Stop reply in the host test. That reply contains no measured wheel
-motion. The installed USB client still predates the tighter reply deadline
-tested separately. A stopped status can also reflect a cached acknowledgement.
+In the [joint Python and Mega test](PAIR-REVIEW.md#when-stop-has-no-reply),
+losing the request and losing only its reply both left the host unable to
+confirm Stop. Only the second case had already set both simulated step
+rates to zero. The installed USB client still predates the tighter reply
+deadline tested separately. A stopped status can also reflect a cached
+acknowledgement.
 
 An autonomous run still needs an independently checked distance and turn
 estimate, reliable scan matching and heading, a reviewed control path that
