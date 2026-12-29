@@ -1,6 +1,6 @@
 # Using the C1 while manual33 is running
 
-**Latest result, 29 December 2026.** The [updated alignment check](CYCLE-CHECK.md) completed 13 of 16 stationary windows. The observer still reports HOLD. Manual33 keeps control of the scanner and no further service restart is needed.
+**29 December 2026.** The [movement and Stop checks](MOTION-AND-STOP.md) add a limit on how much the estimated position can change during a stationary window. The earlier [alignment check](CYCLE-CHECK.md) completed 13 of 16 windows. Manual33 keeps control of the scanner. The separate observer needs no service restart.
 
 ## 29 December 2026 · Step 1 · Check ownership and timing
 
@@ -64,7 +64,12 @@ For a separate observation **after** activation, use the matching package direct
 | `invalid_packet` or `profile_changed` | Check the installed exporter, configured C1 port and mounting values. |
 | `generation_changed` or `manual_service_restarted` | The sample crossed a change in control or service identity. |
 | `incomplete`, `sequence_gap`, `socket_timeout` or a stale scan | Save the reason, counts and timing. Do not combine separate attempts. |
-| `stationary_observations` | 12 fresh observations, one reference and 11 consecutive matches, with no drive proposal. |
+| `stationary_pose_change` | Two estimated positions in the window differ by more than 5 mm or 0.5°. Inspect the maxima in `stationary`. |
+| `controller_stop_unverified` | At least one required controller status check failed. |
+| `controller_session_changed` | The stopped controller session changed across the window. |
+| `stationary_observations` | 12 fresh observations, one reference and 11 consecutive matches, all inside the stationary limits, with no drive proposal. |
+
+In the updated observer, add `--manual-cert ~/argus/manual33/private/server.crt` to the `--manual-socket` and `--read-cache` command to check the controller. It reads the Pi's fixed HTTPS status endpoint before and after sampling. It requires Stop confirmed, both wheel commands zero, automatic limit zero, the guard latched, a connected Mega and a real manual-only controller in the same session. Without that option there is no extra status read or `same_stopped_session` field. If the last check fails, the scan counters and `termination` preserve what happened during sampling.
 
 The result remains **HOLD**. Read `reason` before interpreting the exit code. Successful stationary observations show that the data flowed for one short window. They cannot verify heading, travel, wheel slip, obstacle protection, cutoff or braking under load. Keep physical Start with the operator.
 

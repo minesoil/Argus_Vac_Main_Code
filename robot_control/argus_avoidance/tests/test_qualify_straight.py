@@ -1,8 +1,13 @@
 import unittest
 from unittest.mock import patch
-from test_mega33 import FakeSerial
+
 from argus_avoidance.v33.mega import MegaError
 from argus_avoidance.v33.qualify_straight import Qualification, ZeroMega, IsolatedAuthority
+
+if __package__:
+    from .test_mega33 import FakeSerial
+else:
+    from test_mega33 import FakeSerial
 
 
 class ZeroTrial(unittest.TestCase):

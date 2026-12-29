@@ -6,6 +6,10 @@ import threading
 import time
 
 
+# A read started just before the ACK deadline can block for this long.
+_MAX_READ_TIMEOUT = 0.002
+
+
 class MegaError(RuntimeError):
     """The motor controller did not confirm the requested operation."""
 
@@ -43,7 +47,7 @@ class Mega:
         if serial_factory is None:
             import serial
             serial_factory = serial.Serial
-        self.port = serial_factory(port=None, baudrate=115200, timeout=min(timeout, 0.02),
+        self.port = serial_factory(port=None, baudrate=115200, timeout=min(timeout, _MAX_READ_TIMEOUT),
                                    write_timeout=timeout, exclusive=True)
         self.timeout = timeout
         self.lock = threading.Lock()
@@ -64,11 +68,13 @@ class Mega:
     def _request(self, command, boot, epoch, sequence, left=0, right=0):
         packet = _frame(command, boot, epoch, sequence, left, right)
         try:
+            deadline = time.monotonic() + self.timeout
             if self.port.write(packet) != len(packet):
                 raise MegaError("Incomplete Mega command write")
-            deadline = time.monotonic() + self.timeout
             while time.monotonic() < deadline:
                 chunk = self.port.read(1)
+                if time.monotonic() >= deadline:
+                    break
                 if not chunk:
                     continue
                 if chunk == b"!":
@@ -91,9 +97,13 @@ class Mega:
                     raise MegaError("Mega session changed")
                 if command in ("A", "D", "S") and response[4:] != (left, right):
                     raise MegaError("Mega motor acknowledgement mismatch")
+                if time.monotonic() >= deadline:
+                    break
                 return response
         except (OSError, ValueError) as error:
             raise MegaError("Mega serial command failed") from error
+        finally:
+            self.buffer.clear()
         raise MegaError(f"Mega {command} acknowledgement timed out")
 
     def _stop_locked(self):

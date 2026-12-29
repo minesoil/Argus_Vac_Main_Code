@@ -17,6 +17,9 @@ TERMINAL = {'FAULT_STOP', 'CANCELLED'}
 MAX_SWEEP_COUNT = 2**63 - 1
 MAP_HALF_EXTENT = MID * CELL
 MAP_DIAGONAL = 2 * MAP_HALF_EXTENT * math.sqrt(2)
+STILL = (0., 0., 0.)
+STATIONARY_METRES = .005
+STATIONARY_RADIANS = math.radians(.5)
 
 
 def finite_number(value):
@@ -31,6 +34,13 @@ def valid_measurement(measurement):
     return (type(getattr(measurement, 'stopped', None)) is bool
             and finite_number(metres) and finite_number(radians)
             and abs(metres) <= .10 and abs(radians) <= math.radians(6))
+
+
+def stationary_measurement(measurement):
+    """Check the stopped indication and jitter limits on a validated interval."""
+    return (measurement is not None and measurement.stopped
+            and abs(measurement.metres) <= STATIONARY_METRES
+            and abs(measurement.radians) <= STATIONARY_RADIANS)
 
 
 class VerifiedMap(LocalMap):
@@ -56,8 +66,8 @@ class VerifiedMap(LocalMap):
 class Navigation:
     """Consume fresh offline sweeps and independent axle increments.
 
-    Measurements cover the interval since the preceding tick. Without one,
-    localization may continue but no new coverage is recorded.
+    Measurements cover the interval since the preceding tick. Coverage needs
+    an uninterrupted measurement track from a verified stationary reference.
     """
 
     def __init__(self, pose, width=16, radius=.331):
@@ -70,6 +80,9 @@ class Navigation:
         self.radius = radius
         self.grid = VerifiedMap(Footprint(width))
         self.pose = self.base = (0., 0., 0.)
+        self.measured_pose = None
+        self.stationary_reference = False
+        self.recovery_gap = False
         self.key = self.previous = None
         self.state = 'STOPPED'
         self.route = Route('hold', ())
@@ -175,50 +188,79 @@ class Navigation:
             sweep = replace(sweep, ranges=tuple(sweep.ranges))
         consecutive = sweep.sequence == self.last + 1
         self.last, self.finish, self.last_tick = sweep.sequence, sweep.finished, now
-        stationary = (measurement is not None and measurement.stopped
-                      and abs(measurement.metres) <= .005
-                      and abs(measurement.radians) <= math.radians(.5))
+        stationary = stationary_measurement(measurement)
+        recovering = self.state == 'HOLD'
+        expected = STILL
+        if measurement is None:
+            # An accepted unmeasured scan can end the track. A HOLD cannot
+            # discard that track and re-anchor across an unknown interval.
+            self.recovery_gap |= self.measured_pose is not None
+            self.measured_pose = None
+            self.stationary_reference = False
+        else:
+            if measurement.stopped and not stationary:
+                self.recovery_gap = True
+                return self.hold(now, 'motion_disagreement')
+            angle = measurement.radians
+            expected = (measurement.metres*math.cos(angle/2),
+                        measurement.metres*math.sin(angle/2), angle)
+            if self.measured_pose is None and self.previous is not None and not recovering:
+                # A resumed stream can check this interval from the previous
+                # localization. Coverage still needs an accepted stopped tick.
+                self.measured_pose = self.pose
+            if self.measured_pose is not None and not stationary:
+                self.measured_pose = compose(self.measured_pose, expected)
+
         points = binned(sweep, self.sensor)
         candidate, step, issue = self.match(points)
         if step is None:
             return self.hold(now, issue)
-        recovering = self.state == 'HOLD'
         if recovering:
             if now-self.hold_since >= 1. or self.hold_ticks >= 5:
                 return self.stop('FAULT_STOP', 'reacquisition_exhausted')
             if not stationary:
                 return self.hold(now, 'reacquisition_requires_stationary')
-            self.hold_ticks += 1
+            if self.recovery_gap:
+                return self.hold(now, 'reacquisition_measurement_gap')
+        elif self.key is None and measurement is not None and not stationary:
+            return self.hold(now, 'initial_reference_requires_stationary')
+        elif measurement is not None and not consistent(STILL, expected, step):
+            # At ordinary ticks the LiDAR step spans one measured interval.
+            return self.hold(now, 'motion_disagreement')
+
+        if self.measured_pose is not None and not consistent(self.measured_pose, STILL, candidate):
+            return self.hold(now, 'motion_disagreement')
+
+        if recovering:
             if self.provisional is None:
+                if self.measured_pose is None:
+                    self.measured_pose = candidate
+                self.hold_ticks += 1
                 self.provisional = (points, candidate)
                 return self.result()
             prior_points, prior_pose = self.provisional
+            if not consistent(prior_pose, STILL, candidate):
+                return self.hold(now, 'reacquisition_disagreement')
             check = align(prior_points, points, recover_cycles=True)
-            if (check.pose is None or math.hypot(*check.pose[:2]) > .012
-                    or abs(check.pose[2]) > math.radians(.75)
+            if (check.pose is None or not consistent(STILL, STILL, check.pose)
                     or not consistent(prior_pose, check.pose, candidate)):
                 return self.hold(now, 'reacquisition_disagreement')
-        elif self.key is None and measurement is not None and not stationary:
-            return self.hold(now, 'initial_reference_requires_stationary')
-        elif measurement is not None:
-            # Compare independent axle increments with the LiDAR fit in the
-            # previous axle frame. Commanded travel never enters this gate.
-            angle = measurement.radians
-            expected = (measurement.metres*math.cos(angle/2),
-                        measurement.metres*math.sin(angle/2), angle)
-            if (not consistent((0., 0., 0.), expected, step)
-                    or (measurement.stopped and not stationary)):
-                return self.hold(now, 'motion_disagreement')
 
         if not inside(*pixel(*candidate[:2])):
             return self.stop('FAULT_STOP', 'outside_map')
         self.grid.x, self.grid.y, self.grid.yaw = candidate
         if not self.grid.observe(now, sweep, self.sensor):
             return self.stop('FAULT_STOP', 'mapping_rejected')
-        if (consecutive and self.previous is not None and not recovering and measurement is not None
+        if (consecutive and self.previous is not None and not recovering and self.stationary_reference
+                and measurement is not None
                 and not measurement.stopped and abs(measurement.metres) > .012
                 and math.dist(self.pose[:2], candidate[:2]) > .012):
             self.mark_coverage(self.pose, candidate)
+        if stationary:
+            self.stationary_reference = True
+            if self.measured_pose is None:
+                self.measured_pose = candidate
+        self.recovery_gap = False
         self.pose = candidate
         if (self.key is None or math.dist(self.base[:2], candidate[:2]) >= .04
                 or abs(math.remainder(candidate[2]-self.base[2], math.tau)) >= math.radians(2.5)):

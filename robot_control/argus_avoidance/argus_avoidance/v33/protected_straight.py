@@ -86,7 +86,8 @@ class ProtectedStraight:
                         (f.guard_ok, f.link_ok, f.cutoff_ok, f.supervised))
                 and (self.last is None or (self.last.stamp < f.stamp
                      and f.stamp-self.last.stamp <= .060 and now > self._time
-                     and now-self._time <= .060 and f.path >= self.last.path)))
+                     and now-self._time <= .060 and f.path >= self.last.path
+                     and f.ack_id >= self.last.ack_id)))
 
     @staticmethod
     def _quiet(f):
@@ -112,7 +113,7 @@ class ProtectedStraight:
             return self._fault('cancelled')
         if not self._valid(now,f):
             return self._fault('invalid_feedback_or_interlock')
-        if now-self._time > self.envelope.sample_period + 1e-9:
+        if max(now-self._time, f.stamp-self.last.stamp) > self.envelope.sample_period + 1e-9:
             return self._fault('feedback_gap')
         if (max(abs(f.left_speed),abs(f.right_speed)) > self.envelope.speed
                 or min(f.left_speed,f.right_speed) < -.002

@@ -1,5 +1,7 @@
 # Stopping study — offline only
 
+The [movement and Stop checks](MOTION-AND-STOP.md) include two regression tests for this model. The acknowledgement number must never go backward, and both the program clock and the measurement timestamps must meet the sampling interval. A program running on time can still receive old measurements.
+
 Run python -B -m argus_avoidance.v33.stop_study from the package root.
 The controller has no physical output. Its virtual clock requires explicit ticks;
 it cannot qualify a real watchdog. The older zero-only adapter is unchanged.

@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -15,7 +16,8 @@ import time
 
 from ..c1 import C1Reader
 from ..lidar_hub import C1_PORT
-from .navigation import MAP_HALF_EXTENT, finite_number
+from .navigation import MAP_HALF_EXTENT, STATIONARY_METRES, STATIONARY_RADIANS, finite_number
+from .stopped_state import read_stopped_epoch
 from .sweep_export import SweepExport
 from .sweep_shadow import (
     MAX_AGE, InvalidEndpoint, InvalidPacket, decode_record, endpoint_identity,
@@ -157,7 +159,7 @@ def observe_reader(reader, pose, cancelled):
         export.start()
         report = observe(
             fetch, attempts=SWEEP_ATTEMPTS, seconds=3.,
-            cancelled=lambda: cancelled() or reader_failed(reader),
+            cancelled=lambda: cancelled() or reader_failed(reader), require_stationary=True,
         )
     still_inactive = services_inactive()
     if cancelled():
@@ -180,11 +182,24 @@ def observation_reason(report):
             'accepted_observations': SWEEP_ATTEMPTS,
             'navigation_matched': SWEEP_ATTEMPTS,
             'localization_references': 1,
-            'consecutive_registrations': SWEEP_ATTEMPTS - 1}:
+            'consecutive_registrations': SWEEP_ATTEMPTS - 1} or not all(
+                type(count) is int for count in report['counts'].values()
+            ) or not complete_stationary_evidence(report.get('stationary')):
         reason = 'partial_observations'
     else:
         reason = 'stationary_observations'
     return reason
+
+
+def complete_stationary_evidence(evidence):
+    if type(evidence) is not dict:
+        return False
+    count = evidence.get('count')
+    translation_mm = evidence.get('max_translation_mm')
+    rotation_deg = evidence.get('max_rotation_deg')
+    return (type(count) is int and count == SWEEP_ATTEMPTS
+            and finite_number(translation_mm) and 0 <= translation_mm <= 1000 * STATIONARY_METRES
+            and finite_number(rotation_deg) and 0 <= rotation_deg <= math.degrees(STATIONARY_RADIANS))
 
 
 def observe_manual_socket(path, pid, pose, cancelled):
@@ -216,11 +231,15 @@ def observe_manual_socket(path, pid, pose, cancelled):
         return b''
 
     return observe(fetch, attempts=SWEEP_ATTEMPTS, seconds=3., cancelled=cancelled,
-                   expected_pose=pose, stop_on_failure=True)
+                   expected_pose=pose, stop_on_failure=True, require_stationary=True)
 
 
-def run_manual_socket(path, pose, read_cache, cancelled):
+def run_manual_socket(path, pose, read_cache, cancelled, *, manual_cert=None):
+    if cancelled():
+        return hold('cancelled')
     pid = manual_service_pid()
+    if cancelled():
+        return hold('cancelled')
     if pid is None:
         return hold('services_not_verified_manual_socket')
     if not all((hasattr(os, 'geteuid'), hasattr(socket, 'AF_UNIX'), hasattr(socket, 'SO_PEERCRED'))):
@@ -229,14 +248,32 @@ def run_manual_socket(path, pose, read_cache, cancelled):
     try:
         identity = endpoint_identity(path, uid)
     except (OSError, InvalidEndpoint):
-        return hold('invalid_endpoint')
+        identity = None
     if cancelled():
         return hold('cancelled')
+    if identity is None:
+        return hold('invalid_endpoint')
     if read_cache is not True:
         return hold('precheck_only')
 
+    if manual_cert is not None:
+        before = read_stopped_epoch(manual_cert)
+        if cancelled():
+            return hold('cancelled', same_stopped_session=False)
+        if before is None:
+            return hold('controller_stop_unverified', same_stopped_session=False)
+
     report = observe_manual_socket(path, pid, pose, cancelled)
+    stopped_evidence = {'same_stopped_session': False} if manual_cert is not None else {}
+    if cancelled() or report['termination'] == 'cancelled':
+        return dict(report, reason='cancelled', **stopped_evidence)
+    if manual_cert is not None:
+        after = read_stopped_epoch(manual_cert)
+        if cancelled():
+            return dict(report, reason='cancelled', **stopped_evidence)
+
     current_pid = manual_service_pid()
+    same_stopped_session = False
     if cancelled():
         reason = 'cancelled'
     elif current_pid is None:
@@ -248,12 +285,30 @@ def run_manual_socket(path, pose, read_cache, cancelled):
             unchanged = endpoint_identity(path, uid) == identity
         except (OSError, InvalidEndpoint):
             unchanged = False
-        reason = observation_reason(report) if unchanged else 'invalid_endpoint'
+        if not unchanged:
+            reason = 'invalid_endpoint'
+        else:
+            reason = observation_reason(report)
+            if manual_cert is not None and reason not in (
+                    'invalid_endpoint', 'profile_changed', 'generation_changed'):
+                if after is None:
+                    reason = 'controller_stop_unverified'
+                elif before != after:
+                    reason = 'controller_session_changed'
+                else:
+                    same_stopped_session = True
+    if cancelled():
+        reason = 'cancelled'
+        same_stopped_session = False
+    if manual_cert is not None:
+        return dict(report, reason=reason, same_stopped_session=same_stopped_session)
     return dict(report, reason=reason)
 
 
-def run(path, confirmed=False, *, manual_socket=None, read_cache=False, cancelled=lambda: False):
-    if (manual_socket is None and read_cache) or (manual_socket is not None and confirmed):
+def run(path, confirmed=False, *, manual_socket=None, read_cache=False, manual_cert=None,
+        cancelled=lambda: False):
+    if ((manual_socket is None and read_cache) or (manual_socket is not None and confirmed)
+            or (manual_cert is not None and (manual_socket is None or read_cache is not True))):
         return hold('incompatible_source_options')
     try:
         pose = read_pose(path)
@@ -261,7 +316,8 @@ def run(path, confirmed=False, *, manual_socket=None, read_cache=False, cancelle
         return hold('invalid_private_profile')
     if manual_socket is not None:
         try:
-            return run_manual_socket(manual_socket, pose, read_cache, cancelled)
+            return run_manual_socket(manual_socket, pose, read_cache, cancelled,
+                                     manual_cert=manual_cert)
         except KeyboardInterrupt:
             return hold('cancelled')
     if not services_inactive():
@@ -300,9 +356,13 @@ def main():
                         help='Read the active manual service export instead of opening C1 directly')
     parser.add_argument('--read-cache', action='store_true',
                         help='Sample the stopped manual service cache only. Requires --manual-socket')
+    parser.add_argument('--manual-cert', type=Path,
+                        help='Verify the stopped controller around manual cache sampling')
     parser.add_argument('--confirm-drive-isolated', action='store_true',
                         help='Only the physically present operator may confirm disconnected drive power')
     args = parser.parse_args()
+    if args.manual_cert is not None and (args.manual_socket is None or not args.read_cache):
+        parser.error('--manual-cert requires --manual-socket and --read-cache')
     if args.read_cache and args.manual_socket is None:
         parser.error('--read-cache requires --manual-socket')
     if args.manual_socket is not None and args.confirm_drive_isolated:
@@ -311,7 +371,7 @@ def main():
     previous = signal.signal(signal.SIGTERM, lambda *_: cancelled.set())
     try:
         report = run(args.profile, args.confirm_drive_isolated, manual_socket=args.manual_socket,
-                     read_cache=args.read_cache, cancelled=cancelled.is_set)
+                     read_cache=args.read_cache, manual_cert=args.manual_cert, cancelled=cancelled.is_set)
     except KeyboardInterrupt:
         report = hold('cancelled')
     finally:

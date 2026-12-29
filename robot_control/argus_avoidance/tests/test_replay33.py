@@ -1,5 +1,9 @@
 """Offline validation of replay evidence and verified coverage."""
 
+from contextlib import redirect_stderr
+from io import StringIO
+import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -30,6 +34,29 @@ def observations(*sequences):
 
 
 class ReplayEvidenceTests(unittest.TestCase):
+    def test_missing_timestamp_preserves_cancellation_precedence(self):
+        data = capture(1)
+        data['rows'][0] = dict(cancel=True)
+        report = replay.replay(data)
+        self.assertEqual(report['state'], 'CANCELLED')
+        self.assertEqual(report['first_issue'], dict(row=1, reason='cancelled'))
+
+    def test_missing_timestamp_without_cancel_faults(self):
+        data = capture(1)
+        data['rows'][0].pop('now')
+        report = replay.replay(data)
+        self.assertEqual(report['state'], 'FAULT_STOP')
+        self.assertEqual(report['first_issue'], dict(row=1, reason='invalid_timestamp'))
+
+    def test_missing_pose_raises_validation_error_without_export(self):
+        data = capture(1)
+        data.pop('pose')
+        with TemporaryDirectory() as folder:
+            coverage = Path(folder) / 'coverage.npz'
+            with self.assertRaisesRegex(ValueError, 'Invalid sensor pose'):
+                replay.replay(data, coverage=coverage)
+            self.assertFalse(coverage.exists())
+
     def test_gap_allows_pose_replay_without_credit_then_consecutive_interval_can_count(self):
         with patch('argus_avoidance.v33.navigation.align', side_effect=[ZERO, STEP]):
             adjacent = replay.replay(capture(1, 2), observations(1, 2))
@@ -89,6 +116,80 @@ class ReplayEvidenceTests(unittest.TestCase):
         for malformed in ({'1': observations(1)[0], '2': observations(2)[0]}, [None, None]):
             with self.subTest(container=type(malformed)), self.assertRaises(ValueError):
                 replay.replay(data, malformed)
+
+    def test_stopped_observation_accepts_inclusive_jitter_limits(self):
+        readings = observations(1)
+        readings[0].update(metres=-.005, radians=math.radians(.5))
+        with patch('argus_avoidance.v33.navigation.align', return_value=ZERO):
+            report = replay.replay(capture(1), readings)
+        self.assertEqual(report['accepted'], 1)
+
+    def test_contradictory_stopped_observation_after_cancel_is_rejected_before_mapping(self):
+        data = capture(1, 2, 3)
+        data['rows'][1]['cancel'] = True
+        with TemporaryDirectory() as folder:
+            coverage = Path(folder) / 'coverage.npz'
+            for field, value in (('metres', .00501), ('radians', -math.radians(.5001))):
+                readings = observations(1, 2, 3)
+                readings[2].update(stopped=True, metres=0., radians=0.)
+                readings[2][field] = value
+                with (self.subTest(field=field), patch.object(replay, 'Navigation') as nav,
+                      self.assertRaisesRegex(ValueError, 'Invalid independent observation at row 3')):
+                    replay.replay(data, readings, coverage=coverage)
+                nav.assert_not_called()
+                self.assertFalse(coverage.exists())
+
+    def test_paired_sequences_must_increase_even_after_cancel(self):
+        with TemporaryDirectory() as folder:
+            coverage = Path(folder) / 'coverage.npz'
+            for sequence in (4, 3):
+                data = capture(1, 4, sequence)
+                data['rows'][1]['cancel'] = True
+                with (self.subTest(sequence=sequence), patch.object(replay, 'Navigation') as nav,
+                      self.assertRaisesRegex(ValueError, 'sequence must increase at row 3')):
+                    replay.replay(data, observations(1, 4, sequence), coverage=coverage)
+                nav.assert_not_called()
+                self.assertFalse(coverage.exists())
+
+    def test_invalid_references_are_rejected_before_mapping(self):
+        with TemporaryDirectory() as folder:
+            coverage = Path(folder) / 'coverage.npz'
+            for value in (True, float('nan'), float('inf'), 10**400):
+                with (self.subTest(value=value), patch.object(replay, 'Navigation') as nav,
+                      self.assertRaisesRegex(ValueError, 'finite number')):
+                    replay.replay(capture(1), reference_mm=value, coverage=coverage)
+                nav.assert_not_called()
+                self.assertFalse(coverage.exists())
+
+    def test_cli_rejects_duplicate_json_fields_and_nonfinite_references(self):
+        with TemporaryDirectory() as folder:
+            recording = Path(folder) / 'capture.json'
+            readings = Path(folder) / 'observations.json'
+            coverage = Path(folder) / 'coverage.npz'
+            clean_capture = json.dumps(capture(1))
+            clean_observations = json.dumps(observations(1))
+            for recording_text, observation_text, extra_args, message in (
+                    (clean_capture.replace('"sequence": 1', '"sequence": true, "sequence": 1'),
+                     clean_observations, [], 'Duplicate JSON field'),
+                    (clean_capture,
+                     clean_observations.replace('"stopped": true', '"stopped": false, "stopped": true'),
+                     [], 'Duplicate JSON field'),
+                    (clean_capture, clean_observations, ['--reference-mm=nan'], 'finite number'),
+                    (clean_capture, clean_observations, ['--reference-mm=inf'], 'finite number'),
+                    (clean_capture, clean_observations, ['--reference-mm=true'], 'invalid float')):
+                recording.write_text(recording_text)
+                readings.write_text(observation_text)
+                argv = ['replay', str(recording), '--observations', str(readings),
+                        '--coverage', str(coverage), *extra_args]
+                stderr = StringIO()
+                with (self.subTest(message=message, extra_args=extra_args),
+                      patch('sys.argv', argv), patch.object(replay, 'Navigation') as nav,
+                      redirect_stderr(stderr), self.assertRaises(SystemExit) as error):
+                    replay.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+                nav.assert_not_called()
+                self.assertFalse(coverage.exists())
 
     def test_ambiguous_raw_range_types_are_rejected_and_null_stays_unknown(self):
         for invalid in ('0.3', False, 10**400, float('inf'), float('nan')):

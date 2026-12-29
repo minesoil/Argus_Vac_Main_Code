@@ -20,6 +20,7 @@ from tools.rehearse_sweep_socket import PROFILE, SyntheticCache
 
 ENDPOINT = Path('/run/argus-manual33/c1.sock')
 PROFILE_FILE = Path('private.json')
+CERTIFICATE = Path('controller.crt')
 
 
 def packet(clock, sequence, *, source_port=launcher.C1_PORT, **kwargs):
@@ -38,6 +39,8 @@ class SharedTests(unittest.TestCase):
         for name in ('C1Reader', 'SweepExport', 'services_inactive'):
             stub(launcher, name, side_effect=AssertionError('Unexpected direct scanner path'))
         self.command = stub(launcher.subprocess, 'run', side_effect=AssertionError('Live operation'))
+        self.epoch = stub(launcher, 'read_stopped_epoch',
+                          side_effect=AssertionError('Unexpected controller evidence read'))
         self.pose = stub(launcher, 'read_pose', return_value=PROFILE)
         self.identity = stub(launcher, 'endpoint_identity', return_value=(1, 2, 3, 4))
         stub(os, 'geteuid', return_value=1000, create=True)
@@ -114,7 +117,7 @@ class SharedTests(unittest.TestCase):
         client.send.assert_not_called()
         client.sendall.assert_not_called()
 
-    def observe(self, source, *, pids=(17, 17), cancel=lambda: False):
+    def observe(self, source, *, pids=(17, 17), cancel=lambda: False, poses=None, **options):
         clock = Clock()
         def read(path, deadline, *, expected_pid):
             self.assertEqual((path, expected_pid), (ENDPOINT, 17))
@@ -128,8 +131,10 @@ class SharedTests(unittest.TestCase):
               patch.object(launcher, 'observe', observe),
               patch.object(launcher.time, 'monotonic', clock), patch.object(launcher.time, 'sleep', clock.wait),
               patch.object(observer, 'Navigation') as nav):
-            nav.return_value.tick.return_value = matched()
-            result = self.shared(cancelled=cancel)
+            nav.return_value.tick.return_value = matched(pose=(0., 0., 0.))
+            if poses is not None:
+                nav.return_value.tick.side_effect = [matched(pose=pose) for pose in poses]
+            result = self.shared(cancelled=cancel, **options)
             for call in nav.return_value.tick.call_args_list:
                 self.assertEqual(call.kwargs, {'measurement': None})
             self.assertEqual(result['status'], 'HOLD')
@@ -151,6 +156,17 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(result['counts']['consecutive_registrations'], 11)
         self.assertEqual(result['timing']['max_sweep_ms'], 110.)
 
+    def test_manual_cache_pose_breach_terminates_before_return_to_origin(self):
+        sequences = iter(range(1, 13))
+        poses = [(0., 0., 0.), (.004, .004, 0.)] + [(0., 0., 0.)] * 10
+        result = self.observe(lambda c: packet(c, next(sequences)), poses=poses)
+        self.assertEqual(result['reason'], 'stationary_pose_change')
+        self.assertEqual(result['counts']['attempts'], 2)
+        self.assertEqual(result['counts']['navigation_matched'], 1)
+        self.assertNotIn('consecutive_registrations', result['counts'])
+        self.assertEqual(result['stationary']['count'], 2)
+        self.assertGreater(result['stationary']['max_translation_mm'], 5.)
+
     def test_clean_counts_invalidated_by_restart_bridge_or_socket_replacement(self):
         def fresh():
             numbers = iter(range(1, 13))
@@ -161,6 +177,197 @@ class SharedTests(unittest.TestCase):
             self.assertEqual(result['reason'], reason)
         self.identity.side_effect = [(1, 2, 3, 4), (1, 2, 3, 5)]
         self.assertEqual(self.observe(fresh())['reason'], 'invalid_endpoint')
+
+    def test_certificate_option_rejects_invalid_combinations_before_io(self):
+        for options in (
+            dict(manual_cert=CERTIFICATE),
+            dict(manual_cert=CERTIFICATE, manual_socket=ENDPOINT),
+            dict(manual_cert=CERTIFICATE, manual_socket=ENDPOINT, read_cache=1),
+            dict(manual_cert=CERTIFICATE, manual_socket=ENDPOINT, read_cache=True, confirmed=True),
+        ):
+            with self.subTest(options=options):
+                self.assertEqual(launcher.run(PROFILE_FILE, **options)['reason'],
+                                 'incompatible_source_options')
+        for options in ([], ['--manual-socket', str(ENDPOINT)]):
+            argv = ['stationary_shadow', '--profile', str(PROFILE_FILE),
+                    '--manual-cert', str(CERTIFICATE), *options]
+            with (patch.object(sys, 'argv', argv),
+                  patch.object(sys, 'stderr', new_callable=io.StringIO) as output,
+                  self.assertRaises(SystemExit)):
+                launcher.main()
+            self.assertIn('--manual-cert requires --manual-socket and --read-cache', output.getvalue())
+        self.pose.assert_not_called()
+        self.epoch.assert_not_called()
+
+    def test_unverified_initial_controller_never_samples_cache(self):
+        self.epoch.side_effect = None
+        self.epoch.return_value = None
+        with (patch.object(launcher, 'manual_service_pid', return_value=17),
+              patch.object(launcher, 'read_record') as read):
+            self.assertEqual(self.shared(manual_cert=CERTIFICATE),
+                             launcher.hold('controller_stop_unverified', same_stopped_session=False))
+        self.epoch.assert_called_once_with(CERTIFICATE)
+        read.assert_not_called()
+
+    def test_verified_stopped_epoch_brackets_sampling_and_keeps_counts(self):
+        for end, reason in [(0, 'stationary_observations'), (None, 'controller_stop_unverified'),
+                            (1, 'controller_session_changed')]:
+            with self.subTest(end=end):
+                self.epoch.reset_mock(side_effect=True)
+                self.epoch.side_effect = [0, end]
+                sequences = iter(range(1, 13))
+
+                def fetch(clock):
+                    self.assertEqual(self.epoch.call_count, 1)
+                    return packet(clock, next(sequences))
+
+                result = self.observe(fetch, manual_cert=CERTIFICATE)
+                self.assertEqual(result['reason'], reason)
+                self.assertEqual(result['termination'], 'acquisition_limit')
+                self.assertEqual(result['counts']['navigation_matched'], 12)
+                self.assertIs(result['same_stopped_session'], end == 0)
+                self.assertTrue(all(call.args == (CERTIFICATE,) for call in self.epoch.call_args_list))
+                self.assertEqual(self.epoch.call_count, 2)
+                self.assertNotIn('epoch', result)
+
+    def test_matching_epoch_does_not_upgrade_terminated_sampling(self):
+        self.epoch.side_effect = [0, 0]
+        result = self.observe(lambda _: b'', manual_cert=CERTIFICATE)
+        self.assertEqual(result['reason'], 'unavailable')
+        self.assertEqual(result['counts']['attempts'], 1)
+        self.assertIs(result['same_stopped_session'], True)
+
+    def test_cancellation_preempts_epoch_and_no_second_read_after_cancellation(self):
+        cancelled = False
+
+        def fetch(clock):
+            nonlocal cancelled
+            cancelled = True
+            return packet(clock, 1)
+
+        self.epoch.side_effect = [0]
+        result = self.observe(fetch, cancel=lambda: cancelled, manual_cert=CERTIFICATE)
+        self.assertEqual(result['reason'], 'cancelled')
+        self.assertIn('counts', result)
+        self.assertIs(result['same_stopped_session'], False)
+        self.epoch.assert_called_once_with(CERTIFICATE)
+
+    def test_service_and_endpoint_failures_take_precedence_over_changed_epoch(self):
+        for end_pid, changed_endpoint, reason in (
+            (18, False, 'manual_service_restarted'),
+            (None, False, 'services_not_verified_manual_socket'),
+            (17, True, 'invalid_endpoint'),
+        ):
+            with self.subTest(reason=reason):
+                self.identity.side_effect = [(1, 2, 3, 4), (1, 2, 3, 5)] if changed_endpoint else None
+                self.epoch.side_effect = [0, 1]
+                numbers = iter(range(1, 13))
+                result = self.observe(lambda c: packet(c, next(numbers)), pids=(17, end_pid),
+                                      manual_cert=CERTIFICATE)
+                self.assertEqual(result['reason'], reason)
+                self.assertEqual(result['counts']['navigation_matched'], 12)
+                self.assertIs(result['same_stopped_session'], False)
+
+    def test_cli_passes_certificate_to_manual_cache_run(self):
+        argv = ['stationary_shadow', '--profile', str(PROFILE_FILE), '--manual-socket', str(ENDPOINT),
+                '--read-cache', '--manual-cert', str(CERTIFICATE)]
+        with (patch.object(sys, 'argv', argv),
+              patch.object(sys, 'stdout', new_callable=io.StringIO),
+              patch.object(launcher, 'run', return_value=launcher.hold('stationary_observations')) as run):
+            self.assertEqual(launcher.main(), 0)
+        self.assertEqual(run.call_args.args, (PROFILE_FILE, False))
+        self.assertEqual(run.call_args.kwargs['manual_socket'], ENDPOINT)
+        self.assertIs(run.call_args.kwargs['read_cache'], True)
+        self.assertEqual(run.call_args.kwargs['manual_cert'], CERTIFICATE)
+
+    def test_sampling_identity_failure_preempts_epoch_evidence(self):
+        for reason, second in (
+            ('profile_changed', lambda c: packet(c, 2, pose=[0., 0., 0.])),
+            ('generation_changed', lambda c: packet(c, 2, generation='b' * 32)),
+        ):
+            with self.subTest(reason=reason):
+                self.epoch.side_effect = [0, 0]
+                observations = iter([lambda c: packet(c, 1), second])
+                result = self.observe(lambda c: next(observations)(c), manual_cert=CERTIFICATE)
+                self.assertEqual(result['reason'], reason)
+                self.assertIs(result['same_stopped_session'], False)
+
+    def test_cancellation_during_final_endpoint_check_overrides_both_manual_modes(self):
+        for options in ({}, dict(manual_cert=CERTIFICATE)):
+            with self.subTest(options=options):
+                cancelled = False
+                calls = 0
+                self.epoch.side_effect = [0, 0] if options else AssertionError('Network access')
+
+                def identity(*_):
+                    nonlocal calls, cancelled
+                    calls += 1
+                    cancelled = calls == 2
+                    return (1, 2, 3, 4)
+
+                self.identity.side_effect = identity
+                numbers = iter(range(1, 13))
+                result = self.observe(lambda c: packet(c, next(numbers)), cancel=lambda: cancelled,
+                                      **options)
+                self.assertEqual(result['reason'], 'cancelled')
+                self.assertEqual(result['counts']['navigation_matched'], 12)
+                if options:
+                    self.assertIs(result['same_stopped_session'], False)
+                else:
+                    self.assertNotIn('same_stopped_session', result)
+
+    def test_cancelled_manual_session_skips_remaining_prechecks(self):
+        for point in ('entry', 'pid', 'endpoint'):
+            with self.subTest(point=point):
+                self.identity.reset_mock()
+                cancelled = point == 'entry'
+
+                def pid():
+                    nonlocal cancelled
+                    cancelled = point == 'pid'
+                    return None if cancelled else 17
+
+                def identity(*_):
+                    nonlocal cancelled
+                    cancelled = True
+                    raise FileNotFoundError
+
+                self.identity.side_effect = identity
+                with patch.object(launcher, 'manual_service_pid', side_effect=pid) as lookup:
+                    result = self.shared(cancelled=lambda: cancelled)
+                self.assertEqual(result['reason'], 'cancelled')
+                self.assertEqual(lookup.call_count, int(point != 'entry'))
+                self.assertEqual(self.identity.call_count, int(point == 'endpoint'))
+
+    def test_cancelled_sampling_or_closing_get_skips_final_lookups(self):
+        for point in ('sampling callback', 'sampling termination', 'closing get'):
+            with self.subTest(point=point):
+                self.identity.reset_mock()
+                self.epoch.reset_mock()
+                cancelled = False
+
+                def observe(*_):
+                    nonlocal cancelled
+                    cancelled = point == 'sampling callback'
+                    termination = 'cancelled' if point == 'sampling termination' else 'acquisition_limit'
+                    return launcher.hold('observer', termination=termination, counts={'attempts': 3})
+
+                def epoch(_):
+                    nonlocal cancelled
+                    if self.epoch.call_count == 2:
+                        cancelled = True
+                    return 0
+
+                self.epoch.side_effect = epoch
+                with (patch.object(launcher, 'manual_service_pid', return_value=17) as lookup,
+                      patch.object(launcher, 'observe_manual_socket', side_effect=observe)):
+                    result = self.shared(cancelled=lambda: cancelled, manual_cert=CERTIFICATE)
+                self.assertEqual(result['reason'], 'cancelled')
+                self.assertEqual(result['counts'], {'attempts': 3})
+                self.assertIs(result['same_stopped_session'], False)
+                self.assertEqual(self.epoch.call_count, 2 if point == 'closing get' else 1)
+                lookup.assert_called_once()
+                self.identity.assert_called_once()
 
     def test_never_skips_bad_or_inconsistent_data_to_find_a_match(self):
         for reason, bad in [

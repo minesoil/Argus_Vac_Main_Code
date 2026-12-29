@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 from argus_avoidance.v33.stop_study import trial
 from argus_avoidance.v33.protected_straight import Feedback, ProtectedStraight
 
@@ -64,6 +65,52 @@ class StopStudy(unittest.TestCase):
 
     def test_cached_ack(self):
         self.assertEqual(trial(0,.6,event=lambda i,f: replace(f,ack_id=0))[1],'stop_timeout')
+
+    def test_ack_id_cannot_roll_back_and_be_reused(self):
+        def reused(i, feedback):
+            return replace(feedback, ack_id=1) if i == 21 else feedback
+
+        trace = []
+        phase, reason, _, proven_at = trial(0, .6, event=reused, trace=trace)
+        self.assertEqual((phase, reason), ('fault', 'invalid_feedback_or_interlock'))
+        self.assertIsNone(proven_at)
+        self.assertTrue(all(row['command'] == 0 for row in trace[21:]))
+
+    def test_feedback_stamp_gap_faults_even_when_ticks_are_on_time(self):
+        def delayed(i, feedback):
+            return replace(feedback, stamp=feedback.stamp - .010) if i == 21 else feedback
+
+        trace = []
+        phase, reason, _, proven_at = trial(0, .6, event=delayed, trace=trace)
+        self.assertEqual((phase, reason), ('fault', 'feedback_gap'))
+        self.assertIsNone(proven_at)
+        self.assertTrue(all(row['command'] == 0 for row in trace[21:]))
+
+    def test_late_ack_cannot_finish_quiet_period_before_timeout(self):
+        def late(i, feedback):
+            return replace(feedback, stop_ack=False) if 40 <= i < 75 else feedback
+
+        trace = []
+        phase, reason, _, proven_at = trial(0, .6, event=late, trace=trace)
+        self.assertEqual((phase, reason), ('fault', 'stop_timeout'))
+        self.assertIsNone(proven_at)
+        self.assertEqual(trace[74]['phase'], 'braking')
+        self.assertTrue(all(row['phase'] == 'fault' and row['command'] == 0
+                            for row in trace[80:]))
+
+    def test_cancel_after_settled_revokes_proof_and_latches_fault(self):
+        class CancelAfterSettled(ProtectedStraight):
+            def tick(self, now, feedback, **kwargs):
+                return super().tick(now, feedback, cancel=self.proven_at is not None, **kwargs)
+
+        trace = []
+        with patch('argus_avoidance.v33.stop_study.ProtectedStraight', CancelAfterSettled):
+            phase, reason, _, proven_at = trial(0, .6, trace=trace)
+        self.assertEqual((phase, reason), ('fault', 'cancelled'))
+        self.assertIsNone(proven_at)
+        settled = next(i for i, row in enumerate(trace) if row['phase'] == 'settled')
+        self.assertTrue(all(row['phase'] == 'fault' and row['command'] == 0
+                            for row in trace[settled + 1:]))
 
     def test_frozen_path(self):
         result = trial(0,.6,event=lambda i,f: replace(f,path=min(.002,f.path)))

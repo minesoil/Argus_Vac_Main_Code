@@ -92,6 +92,140 @@ class ObserverTests(unittest.TestCase):
         self.assertIs(report['drive_enabled'], False)
         return report
 
+    def observe_stationary(self, poses, *, cancelled=lambda: False):
+        clock = Clock()
+        sequences = iter(range(1, len(poses) + 1))
+        with patch.object(shadow.Navigation, 'tick', side_effect=poses):
+            return shadow.observe(lambda _: packet(clock, next(sequences), nodes=400 if clock() > 1. else 360),
+                                  attempts=len(poses), seconds=3., clock=clock, wait=clock.wait,
+                                  cancelled=cancelled, require_stationary=True)
+
+    def test_stationary_exact_bounds_and_wrapped_yaw(self):
+        report = self.observe_stationary([
+            matched(pose=(0., 0., 0.)), matched(pose=[.003, .004, math.radians(.5)]),
+            matched(pose=(0., 0., math.tau + math.radians(.4))),
+        ])
+        self.assertEqual(report['termination'], 'acquisition_limit')
+        self.assertEqual(report['counts']['accepted_observations'], 3)
+        self.assertEqual(report['stationary'], dict(count=3, max_translation_mm=5., max_rotation_deg=.5))
+        self.assertNotIn('pose', json.dumps(report))
+
+    def test_stationary_checks_nonadjacent_estimates_within_origin_limits(self):
+        for offset, translation_mm, rotation_deg in (
+                ((.004, 0., 0.), 8., 0.),
+                ((0., 0., math.radians(.35)), 0., .7)):
+            with self.subTest(offset=offset):
+                report = self.observe_stationary([
+                    matched(pose=offset), matched(pose=(0., 0., 0.)),
+                    matched(pose=tuple(-value for value in offset)), matched(pose=(0., 0., 0.)),
+                ])
+                self.assertEqual(report['termination'], 'stationary_pose_change')
+                self.assertEqual(report['counts'], dict(attempts=3, accepted_observations=2,
+                                                       navigation_matched=2, localization_references=1,
+                                                       consecutive_registrations=1, stationary_pose_change=1))
+                stationary = report['stationary']
+                self.assertEqual(stationary['count'], 3)
+                self.assertAlmostEqual(stationary['max_translation_mm'], translation_mm)
+                self.assertAlmostEqual(stationary['max_rotation_deg'], rotation_deg)
+
+    def test_stationary_passes_exact_bounds_between_two_estimates(self):
+        yaw = math.radians(.25)
+        report = self.observe_stationary([
+            matched(pose=(-.0015, -.002, -yaw)), matched(pose=(0., 0., 0.)),
+            matched(pose=(.0015, .002, yaw)),
+        ])
+        self.assertEqual(report['termination'], 'acquisition_limit')
+        self.assertEqual(report['counts']['consecutive_registrations'], 2)
+        self.assertEqual(report['stationary'], dict(count=3, max_translation_mm=5., max_rotation_deg=.5))
+
+    def test_stationary_wraps_yaw_before_comparing_estimates(self):
+        full_turns = math.ldexp(math.tau, 1021)
+        yaw = math.radians(.2)
+        report = self.observe_stationary([
+            matched(pose=(0., 0., -full_turns)), matched(pose=(0., 0., full_turns)),
+            matched(pose=(0., 0., math.tau - yaw)), matched(pose=(0., 0., yaw)),
+        ])
+        self.assertEqual(report['termination'], 'acquisition_limit')
+        self.assertEqual(report['counts']['consecutive_registrations'], 3)
+        self.assertEqual(report['stationary']['count'], 4)
+        self.assertAlmostEqual(report['stationary']['max_rotation_deg'], .4)
+
+    def test_stationary_breach_does_not_credit_or_wait_for_return(self):
+        for pose in ((.004, .004, 0.), (0., 0., math.tau - math.radians(.6)),
+                     (math.nextafter(.005, math.inf), 0., 0.),
+                     (0., 0., math.nextafter(math.radians(.5), math.inf))):
+            with self.subTest(pose=pose):
+                report = self.observe_stationary([matched(pose=(0., 0., 0.)), matched(pose=pose),
+                                                  matched(pose=(0., 0., 0.))])
+                self.assertEqual(report['termination'], 'stationary_pose_change')
+                self.assertEqual(report['counts'], dict(attempts=2, accepted_observations=1,
+                                                       navigation_matched=1, localization_references=1,
+                                                       stationary_pose_change=1))
+                self.assertEqual(report['stationary']['count'], 2)
+                self.assertAlmostEqual(report['stationary']['max_translation_mm'], 1000 * math.hypot(*pose[:2]))
+                self.assertAlmostEqual(report['stationary']['max_rotation_deg'],
+                                       math.degrees(abs(math.remainder(pose[2], math.tau))))
+                self.assertEqual(report['timing']['max_nodes'], 360)
+
+    def test_stationary_uses_fixed_origin_on_first_observation(self):
+        report = self.observe_stationary([matched(pose=(.006, 0., 0.))])
+        self.assertEqual(report['termination'], 'stationary_pose_change')
+        self.assertEqual(report['stationary']['count'], 1)
+        self.assertEqual(report['counts'], {'attempts': 1, 'stationary_pose_change': 1})
+        self.assertEqual(report['timing'], {})
+
+    def test_stationary_rejects_malformed_pose_without_diagnostics(self):
+        for result in [matched()] + [matched(pose=pose) for pose in (
+                None, {'private': 1}, (True, 0., 0.), (0., 'private', 0.), (0., 0.),
+                (0., 0., 0., 0.), (float('nan'), 0., 0.), (0., float('inf'), 0.),
+                (0., 0., 10**500), (1e308, 0., 0.), (1.7e308, 1.7e308, 0.))]:
+            with self.subTest(result=result):
+                report = self.observe_stationary([result, matched(pose=(0., 0., 0.))])
+                self.assertEqual(report['termination'], 'navigation_error')
+                self.assertEqual(report['counts'], {'attempts': 1, 'navigation_error': 1})
+                self.assertEqual(report['stationary'], dict(count=0, max_translation_mm=0., max_rotation_deg=0.))
+                self.assertEqual(report['timing'], {})
+                self.assertNotIn('private', json.dumps(report, allow_nan=False))
+
+    def test_cancellation_on_second_stationary_result_precedes_breach(self):
+        inspect = shadow.Observer.inspect
+        cancelled = False
+
+        def cancel_after_second(observer, *args):
+            nonlocal cancelled
+            result = inspect(observer, *args)
+            cancelled = observer.last_sequence == 2
+            return result
+
+        with patch.object(shadow.Observer, 'inspect', cancel_after_second):
+            report = self.observe_stationary([matched(pose=(.001, 0., 0.)), matched(pose=(.02, 0., 0.))],
+                                             cancelled=lambda: cancelled)
+        self.assertEqual(report['termination'], 'cancelled')
+        self.assertEqual(report['counts'], dict(attempts=2, accepted_observations=1,
+                                               navigation_matched=1, localization_references=1, cancelled=1))
+        self.assertEqual(report['stationary'], dict(count=1, max_translation_mm=1., max_rotation_deg=0.))
+        self.assertEqual(report['timing']['max_nodes'], 360)
+
+    def test_stationary_pose_is_only_checked_on_fresh_assessments(self):
+        clock = Clock()
+        frames = iter(range(1, 4))
+
+        def tick(_now, sweep, *, measurement):
+            if sweep.sequence == 1:
+                return matched(state='HOLD', accepted=False, reason='pose_disagreement', pose='private')
+            clock.wait(.23)
+            if sweep.sequence == 2:
+                return matched(pose=(.02, 0., 0.))
+            return matched(state='FAULT_STOP', accepted=False, reason='mapping_rejected')
+
+        with patch.object(shadow.Navigation, 'tick', side_effect=tick):
+            report = shadow.observe(lambda _: packet(clock, next(frames)), attempts=3, seconds=3.,
+                                    clock=clock, wait=clock.wait, require_stationary=True)
+        self.assertEqual(report['termination'], 'navigation_stopped')
+        self.assertEqual(report['counts'], dict(attempts=3, navigation_pose_disagreement=1,
+                                               stale_after_navigation=2))
+        self.assertEqual(report['stationary'], dict(count=0, max_translation_mm=0., max_rotation_deg=0.))
+
     def test_only_genuine_complete_frames_reach_navigation_without_measurements(self):
         result = matched(pose=['private'], route=['private'])
         unknown = [2.] * 71 + [None]
@@ -110,6 +244,17 @@ class ObserverTests(unittest.TestCase):
                                             'incomplete': 1, 'missing_sectors': 1,
                                             'localization_references': 1, 'navigation_matched': 1})
         self.assertNotIn('private', json.dumps(report))
+
+    def test_generic_observer_inspects_and_records_navigation_sample(self):
+        clock = Clock()
+        observer = shadow.Observer()
+        with patch.object(shadow.Navigation, 'tick', return_value=matched()):
+            sample = observer.inspect(packet(clock, 1), clock(), clock(), 4., clock, lambda: False)
+        self.assertIs(type(sample), shadow.NavigationSample)
+        self.assertEqual(observer.record(sample=sample), 'processed')
+        report = observer.summary('acquisition_limit')
+        self.assertEqual(report['counts']['accepted_observations'], 1)
+        self.assertNotIn('stationary', report)
 
     def test_timing_uses_native_sweeps_and_preserves_node_counts(self):
         clock = Clock()
@@ -334,6 +479,33 @@ class ObserverTests(unittest.TestCase):
                 self.assertIs(report['drive_enabled'], False)
                 self.assertEqual(report['termination'], 'acquisition_limit')
                 self.assertEqual(report['counts'], expected)
+
+    def test_stationary_stops_on_real_registration_of_moving_lounge_sweeps(self):
+        room = ROOMS['lounge']
+        sensor = Sensor(room, 37, 0.)
+        period = .125
+        x, y, yaw = room.start
+
+        def observe(require_stationary):
+            clock = Clock()
+            sequence = iter(range(1, 13))
+
+            def fetch(_deadline):
+                i = next(sequence)
+                sweep = sensor.sweep((x + (i - 1) * .004, y, yaw), i, clock())
+                return (json.dumps({'format': shadow.FORMAT, 'generation': 'a' * 32,
+                                    'served_at': clock(), 'pose': [7.5, .08, 0.], 'sweep': record(sweep)},
+                                   allow_nan=False) + '\n').encode()
+
+            return shadow.observe(fetch, attempts=12, seconds=3., clock=clock,
+                                  wait=lambda _: clock.wait(period), require_stationary=require_stationary)
+
+        moving = observe(False)
+        self.assertEqual(moving['counts']['consecutive_registrations'], 11, moving)
+        stationary = observe(True)
+        self.assertEqual(stationary['termination'], 'stationary_pose_change', stationary)
+        self.assertGreater(stationary['stationary']['max_translation_mm'], 5.)
+        self.assertLess(stationary['counts']['attempts'], 12)
 
 
 @unittest.skipUnless(os.name == 'posix' and hasattr(socket, 'SO_PEERCRED'),

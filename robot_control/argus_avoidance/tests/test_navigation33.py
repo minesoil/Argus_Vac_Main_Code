@@ -1,5 +1,6 @@
 """Offline V3.3 navigation supervision regressions."""
 from dataclasses import replace
+import math
 from sys import float_info
 import unittest
 from unittest.mock import patch
@@ -9,7 +10,7 @@ import numpy as np
 from argus_avoidance.c1 import Sweep
 from argus_avoidance.rooms_v2 import ROOMS, Sensor
 from argus_avoidance.v3.mapping import CELL, MID
-from argus_avoidance.v3.relative import Match
+from argus_avoidance.v3.relative import Match, compose
 from argus_avoidance.v3.sweep_data import Measurement
 from argus_avoidance.v33.navigation import Navigation
 
@@ -24,6 +25,17 @@ FAIL = Match('ambiguous_geometry')
 def sweep(i):
     now = 10.+i*.2
     return now, Sweep(i+1, now-.10, now-.01, (1.,)*72, 150)
+
+
+def lounge_ticks(distances, measurements):
+    room = ROOMS['lounge']
+    sensor = Sensor(room, 37, 0.)
+    nav = Navigation([7.5, .08, 0.])
+    x, y, yaw = room.start
+    for i, (distance, measured) in enumerate(zip(distances, measurements)):
+        now, _ = sweep(i)
+        axle = (x + distance*math.cos(yaw), y + distance*math.sin(yaw), yaw)
+        yield nav.tick(now, sensor.sweep(axle, i+1, now), measurement=measured)
 
 
 class NavigationTests(unittest.TestCase):
@@ -143,7 +155,7 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(nav.tick(*sweep(1), measurement=MOVE)['accepted'])
         before = nav.grid.covered.copy()
         self.assertGreater(before.sum(), 0)
-        result = nav.tick(*sweep(2), measurement=MOVE)
+        result = nav.tick(*sweep(2), measurement=STOP)
         self.assertEqual(result['state'], 'HOLD')
         self.assertEqual(result['route'], ())
         # Remaining at the last verified pose: key fit is still .03 and
@@ -152,6 +164,205 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(nav.tick(*sweep(3), measurement=STOP)['state'], 'HOLD')
         self.assertEqual(nav.tick(*sweep(4), measurement=STOP)['reason'], 'reacquired')
         np.testing.assert_array_equal(nav.grid.covered, before)
+
+    def test_real_stopped_pose_jump_cannot_reacquire(self):
+        results = list(lounge_ticks((0., .04, .04, .04), (STOP,)*4))
+        self.assertTrue(results[0]['accepted'])
+        for result in results[1:]:
+            self.assertEqual(result['state'], 'HOLD')
+            self.assertFalse(result['accepted'])
+            self.assertEqual(result['pose'], results[0]['pose'])
+
+    def test_real_cumulative_translation_drift_cannot_keep_earning_coverage(self):
+        results = list(lounge_ticks((0., .02, .04, .06, .08, .10), (STOP,) + (MOVE,)*5))
+        self.assertTrue(results[1]['accepted'])
+        self.assertGreater(results[1]['covered_cells'], 0)
+        for result in results[2:]:
+            self.assertFalse(result['accepted'])
+            self.assertEqual(result['covered_cells'], results[1]['covered_cells'])
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_failed_fit_motion_is_checked_through_stationary_recovery(self, align):
+        for distance, accepted in ((.03, False), (.06, True)):
+            with self.subTest(distance=distance):
+                anchor = Match('matched', (distance, 0., 0.))
+                step = Match('matched', (distance-.03, 0., 0.))
+                align.side_effect = [ZERO, STEP, FAIL, anchor, step, anchor, step, ZERO]
+                nav = Navigation((0., 0., 0.))
+                nav.tick(*sweep(0), measurement=STOP)
+                before = nav.tick(*sweep(1), measurement=MOVE)
+                nav.tick(*sweep(2), measurement=MOVE)
+                self.assertFalse(nav.tick(*sweep(3), measurement=STOP)['accepted'])
+                result = nav.tick(*sweep(4), measurement=STOP)
+                self.assertEqual(result['accepted'], accepted)
+                self.assertEqual(result['covered_cells'], before['covered_cells'])
+                if accepted:
+                    self.assertEqual(result['pose'], (.06, 0., 0.))
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_cumulative_yaw_drift_survives_a_keyframe(self, align):
+        yaw_step = math.radians(3.)
+        turn = Match('matched', (0., 0., yaw_step))
+        measured = Measurement(0., math.radians(3.5), False)
+        align.side_effect = [ZERO, turn, turn]
+        nav = Navigation((0., 0., 0.))
+        nav.tick(*sweep(0), measurement=STOP)
+        self.assertTrue(nav.tick(*sweep(1), measurement=measured)['accepted'])
+        result = nav.tick(*sweep(2), measurement=measured)
+        self.assertEqual(result['state'], 'HOLD')
+        self.assertEqual(result['pose'], turn.pose)
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_measured_arcs_compose_through_successive_keyframes(self, align):
+        angle = math.radians(6.)
+        turn = Measurement(.08, angle, False)
+        step = (.08*math.cos(angle/2), .08*math.sin(angle/2), angle)
+        align.side_effect = [ZERO] + [Match('matched', step)]*6
+        nav = Navigation((0., 0., 0.))
+        nav.tick(*sweep(0), measurement=STOP)
+        pose = ZERO.pose
+        for i in range(1, 7):
+            pose = compose(pose, step)
+            result = nav.tick(*sweep(i), measurement=turn)
+            self.assertTrue(result['accepted'])
+            self.assertEqual(result['pose'], pose)
+        self.assertGreater(result['covered_cells'], 0)
+
+    @patch('argus_avoidance.v33.navigation.align', return_value=ZERO)
+    def test_stopped_jitter_does_not_accumulate(self, align):
+        nav = Navigation((0., 0., 0.))
+        jitter = Measurement(.005, math.radians(.5), True)
+        for i in range(6):
+            self.assertTrue(nav.tick(*sweep(i), measurement=jitter)['accepted'])
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_missing_interval_suppresses_coverage_until_stationary_anchor(self, align):
+        twice = Match('matched', (.06, 0., 0.))
+        align.side_effect = [ZERO, STEP, twice, STEP, ZERO, STEP, STEP]
+        nav = Navigation((0., 0., 0.))
+        nav.tick(*sweep(0), measurement=STOP)
+        nav.tick(*sweep(1))
+        result = nav.tick(*sweep(2), measurement=MOVE)
+        self.assertTrue(result['accepted'])
+        self.assertEqual(result['covered_cells'], 0)
+        self.assertTrue(nav.tick(*sweep(3), measurement=STOP)['accepted'])
+        self.assertGreater(nav.tick(*sweep(4), measurement=MOVE)['covered_cells'], 0)
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_missing_interval_cannot_erase_hold_contradiction(self, align):
+        align.side_effect = [ZERO, STEP, ZERO, ZERO, ZERO, ZERO]
+        nav = Navigation((0., 0., 0.))
+        nav.tick(*sweep(0), measurement=STOP)
+        nav.tick(*sweep(1), measurement=STOP)
+        nav.tick(*sweep(2))
+        nav.tick(*sweep(3), measurement=STOP)
+        self.assertFalse(nav.tick(*sweep(4), measurement=STOP)['accepted'])
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_missing_interval_that_enters_hold_cannot_be_reanchored(self, align):
+        align.side_effect = [ZERO, FAIL, ZERO, ZERO, ZERO]
+        nav = Navigation((0., 0., 0.))
+        nav.tick(*sweep(0), measurement=STOP)
+        self.assertEqual(nav.tick(*sweep(1))['state'], 'HOLD')
+        self.assertFalse(nav.tick(*sweep(2), measurement=STOP)['accepted'])
+        self.assertFalse(nav.tick(*sweep(3), measurement=STOP)['accepted'])
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_unmeasured_session_can_recover_with_stationary_evidence(self, align):
+        align.side_effect = [ZERO, FAIL, ZERO, ZERO, ZERO]
+        nav = Navigation((0., 0., 0.))
+        self.assertTrue(nav.tick(*sweep(0))['accepted'])
+        self.assertEqual(nav.tick(*sweep(1))['state'], 'HOLD')
+        self.assertFalse(nav.tick(*sweep(2), measurement=STOP)['accepted'])
+        result = nav.tick(*sweep(3), measurement=STOP)
+        self.assertEqual(result['reason'], 'reacquired')
+        self.assertEqual(result['covered_cells'], 0)
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_provisional_stationary_anchor_retains_later_motion_evidence(self, align):
+        for interrupt, final_fit, accepted in ((MOVE, ZERO, False), (None, ZERO, False),
+                                               (MOVE, STEP, True)):
+            with self.subTest(interrupt=interrupt, final_fit=final_fit):
+                align.side_effect = [ZERO, FAIL, ZERO, ZERO, final_fit, final_fit, ZERO]
+                nav = Navigation((0., 0., 0.))
+                nav.tick(*sweep(0))
+                nav.tick(*sweep(1))
+                nav.tick(*sweep(2), measurement=STOP)
+                nav.tick(*sweep(3), measurement=interrupt)
+                self.assertFalse(nav.tick(*sweep(4), measurement=STOP)['accepted'])
+                result = nav.tick(*sweep(5), measurement=STOP)
+                self.assertEqual(result['accepted'], accepted)
+                self.assertEqual(result['covered_cells'], 0)
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_recovery_candidates_must_agree_directly_within_stationary_bounds(self, align):
+        for drift in ((.011, 0., 0.), (0., 0., math.radians(.7))):
+            with self.subTest(drift=drift):
+                negative = Match('matched', tuple(-value for value in drift))
+                positive = Match('matched', drift)
+                align.side_effect = [ZERO, FAIL, negative, positive, positive]
+                nav = Navigation((0., 0., 0.))
+                nav.tick(*sweep(0), measurement=STOP)
+                nav.tick(*sweep(1), measurement=STOP)
+                nav.tick(*sweep(2), measurement=STOP)
+                result = nav.tick(*sweep(3), measurement=STOP)
+                self.assertFalse(result['accepted'])
+                self.assertEqual(result['pose'], ZERO.pose)
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_unmeasured_localization_cannot_erase_explicit_stopped_contradiction(self, align):
+        for start_measured in (False, True):
+            with self.subTest(start_measured=start_measured):
+                nav = Navigation((0., 0., 0.))
+                align.side_effect = [ZERO, ZERO, STEP, STEP, STEP, STEP, STEP, STEP, ZERO]
+                nav.tick(*sweep(0), measurement=STOP if start_measured else None)
+                nav.tick(*sweep(1))
+                self.assertEqual(nav.tick(*sweep(2), measurement=STOP)['reason'],
+                                 'motion_disagreement')
+                self.assertFalse(nav.tick(*sweep(3), measurement=STOP)['accepted'])
+                self.assertFalse(nav.tick(*sweep(4), measurement=STOP)['accepted'])
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_final_recovery_is_checked_independently_of_provisional(self, align):
+        boundary = Match('matched', (.012, 0., math.radians(.75)))
+        outside = Match('matched', (.02, 0., math.radians(.75)))
+        near_step = Match('matched', (.008, 0., 0.))
+        nav = Navigation((0., 0., 0.))
+        align.side_effect = [ZERO, FAIL, boundary, outside, near_step, boundary, boundary, ZERO]
+        nav.tick(*sweep(0), measurement=STOP)
+        nav.tick(*sweep(1), measurement=STOP)
+        self.assertFalse(nav.tick(*sweep(2), measurement=STOP)['accepted'])
+        self.assertIsNotNone(nav.provisional)
+        result = nav.tick(*sweep(3), measurement=STOP)
+        self.assertFalse(result['accepted'])
+        self.assertEqual(result['pose'], ZERO.pose)
+        self.assertFalse(nav.tick(*sweep(4), measurement=STOP)['accepted'])
+        self.assertTrue(nav.tick(*sweep(5), measurement=STOP)['accepted'])
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_stopped_measurement_outside_jitter_band_blocks_recovery(self, align):
+        align.return_value = ZERO
+        nav = Navigation((0., 0., 0.))
+        nav.tick(*sweep(0), measurement=STOP)
+        result = nav.tick(*sweep(1), measurement=replace(STOP, metres=.006))
+        self.assertEqual(result['reason'], 'motion_disagreement')
+        self.assertFalse(nav.tick(*sweep(2), measurement=STOP)['accepted'])
+        self.assertFalse(nav.tick(*sweep(3), measurement=STOP)['accepted'])
+
+    @patch('argus_avoidance.v33.navigation.align')
+    def test_measured_skip_localizes_without_earning_coverage(self, align):
+        twice = Match('matched', (.06, 0., 0.))
+        align.side_effect = [ZERO, STEP, twice, STEP]
+        nav = Navigation((0., 0., 0.))
+        nav.tick(*sweep(0), measurement=STOP)
+        now, scan = sweep(1)
+        result = nav.tick(now, replace(scan, sequence=3), measurement=MOVE)
+        self.assertTrue(result['accepted'])
+        self.assertEqual(result['covered_cells'], 0)
+        now, scan = sweep(2)
+        result = nav.tick(now, replace(scan, sequence=4), measurement=MOVE)
+        self.assertTrue(result['accepted'])
+        self.assertGreater(result['covered_cells'], 0)
 
     @patch('argus_avoidance.v33.navigation.align')
     def test_motion_disagreement_and_unmeasured_motion_do_not_count(self, align):

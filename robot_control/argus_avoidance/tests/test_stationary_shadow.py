@@ -94,10 +94,10 @@ class StationaryShadowTests(unittest.TestCase):
         reader.thread.is_alive.return_value = True
         return reader
 
-    def run_fixture(self):
+    def run_fixture(self, **options):
         with (patch.object(shadow, 'read_pose', return_value=(7.5, .08, 0.)),
               patch.object(socket, 'SO_PEERCRED', getattr(socket, 'SO_PEERCRED', 17), create=True)):
-            return shadow.run(Path('fixture.json'), confirmed=True)
+            return shadow.run(Path('fixture.json'), confirmed=True, **options)
 
     def test_first_sweep_timeout_closes_reader_without_exporting(self):
         reader = self.fake_reader()
@@ -132,9 +132,11 @@ class StationaryShadowTests(unittest.TestCase):
     def test_125ms_cadence_and_frozen_tail_with_100ms_polling(self):
         room = ROOMS['lounge']
         sensor = Sensor(room, 37, 0.)
-        frames = [sensor.sweep(room.start, i+1, 1. + i * .125) for i in range(12)]
         real_observe = shadow.observe
-        for last in (12, 11):
+        x, y, yaw = room.start
+        for last, shift in ((12, 0.), (11, 0.), (12, .012)):
+            frames = [sensor.sweep((x + (shift if i == 1 else 0.), y, yaw),
+                                   i+1, 1. + i * .125) for i in range(12)]
             now = 1.
             reader = self.fake_reader(frames[0])
 
@@ -152,7 +154,7 @@ class StationaryShadowTests(unittest.TestCase):
             def observe(fetch, **options):
                 return real_observe(fetch, clock=lambda: now, wait=advance, **options)
 
-            with (self.subTest(last=last),
+            with (self.subTest(last=last, shift=shift),
                   patch.object(shadow, 'C1Reader', return_value=reader),
                   patch.object(shadow, 'services_inactive', return_value=True),
                   patch.object(shadow.time, 'monotonic', side_effect=lambda: now),
@@ -161,13 +163,33 @@ class StationaryShadowTests(unittest.TestCase):
                   patch.object(shadow, 'read_record', side_effect=read),
                   patch.object(shadow, 'observe', observe)):
                 report = self.run_fixture()
-                self.assertEqual(report['counts']['consecutive_registrations'], last-1)
+                self.assertEqual(report['counts'].get('consecutive_registrations', 0), last-1 if not shift else 0)
                 self.assertNotIn('duplicate', report['counts'])
-                if last == 12:
+                if shift:
+                    self.assertEqual(report['reason'], 'stationary_pose_change')
+                    self.assertEqual(report['counts']['attempts'], 2)
+                    self.assertEqual(report['stationary']['count'], 2)
+                    self.assertGreater(report['stationary']['max_translation_mm'], 5.)
+                elif last == 12:
                     self.assertEqual(report['reason'], 'stationary_observations')
                 else:
                     self.assertEqual(report['reason'], 'partial_observations')
                     self.assertEqual(report['counts']['socket_timeout'], 1)
+
+    def test_stationary_success_requires_complete_bounded_evidence(self):
+        clean = dict(attempts=12, accepted_observations=12, navigation_matched=12,
+                     localization_references=1, consecutive_registrations=11)
+        report = shadow.hold('observer', termination='acquisition_limit', counts=clean)
+        evidence = dict(count=12, max_translation_mm=5., max_rotation_deg=.5)
+        self.assertEqual(shadow.observation_reason(dict(report, stationary=evidence)), 'stationary_observations')
+        self.assertEqual(shadow.observation_reason(report), 'partial_observations')
+        for invalid in (None, {}, [], dict(evidence, count=11), dict(evidence, count=True),
+                        dict(evidence, count=12.), dict(evidence, max_translation_mm=5.001),
+                        dict(evidence, max_translation_mm=10**500), dict(evidence, max_translation_mm=-.01),
+                        dict(evidence, max_rotation_deg=.501), dict(evidence, max_rotation_deg=float('nan')),
+                        dict(evidence, max_rotation_deg=float('inf')), dict(evidence, max_rotation_deg=False)):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(shadow.observation_reason(dict(report, stationary=invalid)), 'partial_observations')
 
     def test_startup_health_failure_closes_reader_without_exporting(self):
         reader = self.fake_reader()
@@ -197,8 +219,9 @@ class StationaryShadowTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 reader = self.fake_reader(latest=object())
 
-                def observe(fetch, *, attempts, seconds, cancelled):
+                def observe(fetch, *, attempts, seconds, cancelled, require_stationary):
                     self.assertEqual((attempts, seconds), (12, 3.))
+                    self.assertIs(require_stationary, True)
                     self.assertFalse(cancelled())
                     reader.thread.is_alive.return_value = not disconnected
                     self.assertEqual(cancelled(), disconnected)
@@ -234,6 +257,35 @@ class StationaryShadowTests(unittest.TestCase):
             else:
                 export.assert_not_called()
             reader.close.assert_called_once()
+
+    def test_cancellation_during_final_service_check_or_reader_cleanup(self):
+        for cancel_at in ('service check', 'reader close'):
+            with self.subTest(cancel_at=cancel_at):
+                cancelled = False
+                checks = 0
+                reader = self.fake_reader(latest=object())
+
+                def close():
+                    nonlocal cancelled
+                    cancelled = cancelled or cancel_at == 'reader close'
+
+                def services_inactive():
+                    nonlocal cancelled, checks
+                    checks += 1
+                    if checks == 3 and cancel_at == 'service check':
+                        cancelled = True
+                    return True
+
+                reader.close.side_effect = close
+                with (patch.object(shadow, 'C1Reader', return_value=reader),
+                      patch.object(shadow, 'services_inactive', side_effect=services_inactive),
+                      patch.object(shadow, 'SweepExport'),
+                      patch.object(shadow, 'observe', return_value=shadow.hold(
+                          'observer', termination='acquisition_limit', counts={}))):
+                    result = self.run_fixture(cancelled=lambda: cancelled)
+                self.assertEqual(result, shadow.hold('cancelled'))
+                self.assertEqual(checks, 3)
+                reader.close.assert_called_once()
 
     @unittest.skipUnless(hasattr(socket, 'SO_PEERCRED'), 'Linux private Unix sockets required')
     def test_fake_reader_sweeps_reach_observer_over_real_socket(self):

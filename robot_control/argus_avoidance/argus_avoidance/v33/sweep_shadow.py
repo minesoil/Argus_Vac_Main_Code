@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 import os
@@ -14,7 +14,7 @@ import struct
 import time
 
 from ..v3.sweep_data import Sweep, reject, unpack
-from .navigation import Navigation
+from .navigation import Navigation, STATIONARY_METRES, STATIONARY_RADIANS, STILL, finite_number as finite_pose_number
 
 
 # Wire constants mirror the local exporter; importing it would pull in sensor I/O.
@@ -38,7 +38,7 @@ MATCH_REASONS = {
 NAV_REASONS = MATCH_REASONS | {
     'initial_reference_requires_stationary', 'mapping_rejected', 'motion_disagreement',
     'outside_map', 'poll_deadline', 'pose_disagreement', 'reacquired', 'reacquisition_disagreement',
-    'reacquisition_exhausted', 'reacquisition_requires_stationary',
+    'reacquisition_exhausted', 'reacquisition_measurement_gap', 'reacquisition_requires_stationary',
 }
 for prefix in ('pair_', 'reverse_', 'pair_reverse_'):
     NAV_REASONS.update(prefix + reason for reason in MATCH_REASONS)
@@ -171,13 +171,21 @@ def decode_record(body):
 
 @dataclass(frozen=True)
 class NavigationSample:
-    """A fresh decision awaiting the last cancellation check."""
+    """The reportable fields of a fresh decision."""
     state: str
     reason: str
     nodes: int
     duration: float
     processing: float
     age: float
+
+
+@dataclass(frozen=True)
+class PendingObservation:
+    """A fresh decision awaiting the last cancellation check."""
+
+    sample: NavigationSample
+    pose: object = field(repr=False)
 
 
 def advisory_only(result):
@@ -193,13 +201,18 @@ def advisory_only(result):
 
 
 class Observer:
-    def __init__(self, expected_pose=None):
+    def __init__(self, expected_pose=None, *, require_stationary=False):
         self.nav = self.generation = self.pose = None
         self.expected_pose = expected_pose
         self.last_sequence, self.last_finish = 0, -math.inf
         self.has_reference = self.last_accepted = False
         self.counts = Counter()
         self.samples = []
+        self.stationary = None
+        self._stationary_poses = []
+        if require_stationary:
+            self.stationary = dict(count=0, max_translation_mm=0., max_rotation_deg=0.)
+            self._stationary_poses.append(STILL)
 
     def discard(self, reason):
         self.nav = None
@@ -275,17 +288,50 @@ class Observer:
         if finished >= end or finished - sweep.started > MAX_AGE:
             status = self.discard('stale_after_navigation')
             return 'navigation_stopped' if terminal else status
-        return NavigationSample(result['state'], result['reason'], sweep.nodes,
-                                sweep.finished - sweep.started, finished - started,
-                                finished - sweep.started)
+        sample = NavigationSample(result['state'], result['reason'], sweep.nodes,
+                                  sweep.finished - sweep.started, finished - started,
+                                  finished - sweep.started)
+        if self.stationary is not None and sample.state == 'ASSESS':
+            return PendingObservation(sample, result.get('pose'))
+        return sample
+
+    def check_stationary_pose(self, pose):
+        if (type(pose) not in (list, tuple) or len(pose) != 3
+                or not all(map(finite_pose_number, pose))):
+            return 'navigation_error'
+        # The window includes the navigation origin and every accepted estimate.
+        x, y, yaw = pose
+        yaw = math.remainder(yaw, math.tau)
+        translation = rotation = 0.
+        for prior_x, prior_y, prior_yaw in self._stationary_poses:
+            translation = max(translation, math.hypot(x - prior_x, y - prior_y))
+            rotation = max(rotation, abs(math.remainder(yaw - prior_yaw, math.tau)))
+        translation_mm = 1000 * translation
+        rotation_deg = math.degrees(rotation)
+        if not math.isfinite(translation_mm) or not math.isfinite(rotation_deg):
+            return 'navigation_error'
+        self.stationary['count'] += 1
+        self.stationary['max_translation_mm'] = max(self.stationary['max_translation_mm'], translation_mm)
+        self.stationary['max_rotation_deg'] = max(self.stationary['max_rotation_deg'], rotation_deg)
+        if translation > STATIONARY_METRES or rotation > STATIONARY_RADIANS:
+            return 'stationary_pose_change'
+        self._stationary_poses.append((x, y, yaw))
+        return None
 
     def record(self, sample):
+        pose = None
+        if isinstance(sample, PendingObservation):
+            pose, sample = sample.pose, sample.sample
+        accepted = sample.state == 'ASSESS'
+        if self.stationary is not None and accepted:
+            issue = self.check_stationary_pose(pose)
+            if issue is not None:
+                return self.discard(issue)
         self.samples.append(sample)
         reason = sample.reason
         self.counts['navigation_' + (reason if reason in NAV_REASONS else 'other')] += 1
         if sample.state in ('FAULT_STOP', 'CANCELLED'):
             return 'navigation_stopped'
-        accepted = sample.state == 'ASSESS'
         if accepted:
             self.counts['accepted_observations'] += 1
             if not self.has_reference:
@@ -298,6 +344,7 @@ class Observer:
 
     def summary(self, termination):
         self.nav = None
+        self._stationary_poses.clear()
         timing = {}
         if self.samples:
             timing = dict(
@@ -307,17 +354,20 @@ class Observer:
                 min_nodes=min(s.nodes for s in self.samples),
                 max_nodes=max(s.nodes for s in self.samples),
             )
-        return dict(status='HOLD', drive_enabled=False, termination=termination,
-                    counts=dict(sorted(self.counts.items())), timing=timing)
+        report = dict(status='HOLD', drive_enabled=False, termination=termination,
+                      counts=dict(sorted(self.counts.items())), timing=timing)
+        if self.stationary is not None:
+            report['stationary'] = self.stationary
+        return report
 
 
 def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
-            cancelled=lambda: False, expected_pose=None, stop_on_failure=False):
+            cancelled=lambda: False, expected_pose=None, stop_on_failure=False, require_stationary=False):
     if type(attempts) is not int or not 1 <= attempts <= MAX_ATTEMPTS:
         raise ValueError('Invalid pull count')
     if type(seconds) not in (int, float) or not 0 < seconds <= MAX_SECONDS:
         raise ValueError('Invalid runtime')
-    observer = Observer(expected_pose)
+    observer = Observer(expected_pose, require_stationary=require_stationary)
     end = clock() + seconds
     termination = 'acquisition_limit'
     try:
@@ -349,12 +399,12 @@ def observe(fetch, *, attempts, seconds, clock=time.monotonic, wait=time.sleep,
                     status = observer.inspect(body, sent, received, end, clock, cancelled)
             if status != 'cancelled' and cancelled():
                 status = observer.discard('cancelled')
-            if isinstance(status, NavigationSample):
+            if isinstance(status, (NavigationSample, PendingObservation)):
                 status = observer.record(status)
             if ((stop_on_failure and status != 'processed')
                     or status in ('cancelled', 'generation_changed', 'invalid_endpoint',
                                   'navigation_error', 'navigation_stopped', 'profile_changed',
-                                  'sequence_regression')):
+                                  'sequence_regression', 'stationary_pose_change')):
                 termination = status
                 break
             now = clock()
