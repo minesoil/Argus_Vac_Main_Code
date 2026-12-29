@@ -111,3 +111,36 @@ On the Pi, we ran the [unchanged alignment calculation](argus_avoidance/v3/relat
 The matcher makes small corrections to line up two views of the room. A successful fit settles on one answer. Each rejected fit kept switching back and forth for all eight late comparisons and ran out of its 12 steps. Those angles are changes to the estimate inside the calculation. They do not measure wheel drift or chassis motion.
 
 The communication problem is resolved for the installed service. These examples identify one reason a stationary sample can fail even when its timing is good. They cannot show why every earlier comparison failed. No threshold, planner, calibration or braking behavior changed. Keep autonomous Start on HOLD.
+
+## Step 10 · Find what flips between corrections
+
+On 29 December from 17:02 to 17:03 Taipei time, we observed real C1 scans through the private manual33 socket. The controller reported Stop confirmed, zero wheel commands and USB connected before and after each batch. No navigation settings changed. All runs stayed on HOLD.
+
+**The strongest explanation is a repeating choice between adjoining edges.** Imagine two short lines meeting at the corner of a desk. A LiDAR dot just outside that corner can be equally close to both lines because the corner is the closest point on both. When the program picks one line, it corrects the estimate at right angles to that line. A small shift may make the other line win. Its correction can push the estimate back.
+
+Follow this in [relative.py](argus_avoidance/v3/relative.py). In `_nearest`, `dist2` measures distance to a finite segment, including the distance beyond its end. The selected index `j` determines which normal and signed line distance the function returns. In `_solve`, `err` uses that line distance. Two segments may therefore tie for selection but suggest different corrections. These edges come from joining scan points. They need not be actual corners of furniture.
+
+### Observe first, then inspect the calculation
+
+The Pi ran the existing cache check in four batches. After each window, a separate diagnostic replayed its non-self alignment calls in memory with the same solver. Every replay returned the original reason. Only summaries were saved. An initial attempt to trace the solver stopped because it included a separate geometry check. We restricted the trace to calls from `_solve` and excluded the aborted attempt.
+
+| Batch | Windows | Clean | Partial | Observer stopped | Matched comparisons | Failed comparisons |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Track chosen edges | 6 | 3 | 1 | 2 | 109 | 3 |
+| Check repeatability | 8 | 4 | 0 | 4 | 132 | 5 |
+| Inspect tied distances | 6 | 2 | 1 | 3 | 97 | 5 |
+| Check the position estimate | 6 | 2 | 2 | 2 | 111 | 4 |
+| Total | 26 | 11 | 4 | 11 | 449 | 17 |
+
+A clean window needs 11 consecutive matches. One scan can be compared with both the reference and the previous accepted scan, so 277 scan attempts produced 466 non-self comparisons. These counts include comparisons during recovery. The 17 failed comparisons comprise seven forward and ten reverse fits. The largest scan age at completion was 246.267 ms, below the 300 ms limit. No timing or missing-sector rejection was recorded in these batches.
+
+### Separate ordinary switching from a loop
+
+1. **Which points counted?** For every failed fit, exactly the same points passed the 45 mm distance check in the last two steps. Across those steps, we counted 60 segment switches. All 60 switches were between segments with a common endpoint.
+2. **Did the choice repeat?** In 16 of 17 failures, the complete pattern of selected segments and excluded points alternated A–B–A–B–A–B over the last six steps. None of the 32 successful comparisons that lasted at least six steps in either direction did this. Shorter successes could not show a six-step pattern.
+3. **Did the position estimate also repeat?** In the final batch, all four failures landed almost back where they started every two steps. The net change over two steps was under 0.012% of the last single step for each of the last three checks. This compares the solver's own combined position and angle values. It is not a physical distance measurement.
+4. **Were ties enough to predict failure?** No. Overall, 36 of the 60 switches involved a tie within the distance tolerance in at least one of the last two steps. In the two batches that directly checked where the projections landed, 19 of 30 switches in failed fits tied within the solver's tolerance. In all 19, both perpendicular projections fell beyond the segment ends. The two absolute line distances differed by as much as 5.75 mm. Yet 150 of 208 successful comparisons also had a tied switch in the final step of at least one direction.
+
+The evidence supports a repeating alignment error in this scene. An ordinary edge switch or a tie alone is a poor reason to reject a scan. The study did not compare fixes, establish physical drift, test braking or measure reliability across different rooms. The existing 12-step limit and all Stop and recovery checks remain in force.
+
+**Next engineering check.** For any future proposed change, compare the same corner cases with independent measurements of real travel and turning. Count false movement as well as missed matches. Keep autonomous Start on HOLD until movement, obstacle protection, cutoff and loaded stopping have been verified under supervision.
