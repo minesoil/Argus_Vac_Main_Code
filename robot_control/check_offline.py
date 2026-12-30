@@ -35,6 +35,7 @@ def main():
         run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"], PYTHON)
         run([node, str(ESP32 / "tests" / "browser_check.js")], ESP32)
         run([node, str(PYTHON / "tests" / "controller33_check.js")], PYTHON)
+        run([node, str(PYTHON / "tests" / "controller33_stop_check.js")], PYTHON)
         with tempfile.TemporaryDirectory(prefix="argus-check-") as folder:
             binary = Path(folder) / ("host_check.exe" if sys.platform == "win32" else "host_check")
             run([compiler, "-std=c++17", "-I", str(ESP32 / "tests" / "stubs"),

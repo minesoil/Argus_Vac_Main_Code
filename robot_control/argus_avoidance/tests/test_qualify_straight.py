@@ -1,18 +1,24 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from argus_avoidance.v33 import mega
 from argus_avoidance.v33.mega import MegaError
 from argus_avoidance.v33.qualify_straight import Qualification, ZeroMega, IsolatedAuthority
 
 if __package__:
-    from .test_mega33 import FakeSerial
+    from .test_mega33 import TimedSerial
 else:
-    from test_mega33 import FakeSerial
+    from test_mega33 import TimedSerial
 
 
 class ZeroTrial(unittest.TestCase):
     def setUp(self):
-        self.m = ZeroMega('fake', serial_factory=FakeSerial, timeout=.01)
+        self.m = ZeroMega('fake', serial_factory=TimedSerial, timeout=.01)
+        clock = SimpleNamespace(monotonic=lambda: self.m.port.now)
+        clock_patch = patch.object(mega, 'time', clock)
+        clock_patch.start()
+        self.addCleanup(clock_patch.stop)
         self.m.link_current = lambda: True
         self.good = True
         self.trial = Qualification(self.m, lambda: self.good)
@@ -62,6 +68,15 @@ class ZeroTrial(unittest.TestCase):
         self.assertRaises(MegaError,a.drive,10,10)
         self.assertEqual(self.port.received[-1][0],'S')
         self.assertEqual(a.acks,0)
+
+    def test_stop_ack_at_deadline_is_unconfirmed(self):
+        self.port.newline_delays['S'] = self.m.timeout
+        try:
+            with self.assertRaisesRegex(MegaError, 'Mega S .* timed out'):
+                self.m.stop()
+            self.assertIsNone(self.m.confirmed_stop)
+        finally:
+            self.port.newline_delays.pop('S')
 
     def test_reject_other_transport(self):
         self.assertRaises(TypeError,IsolatedAuthority,object(),lambda:True)

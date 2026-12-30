@@ -8,6 +8,8 @@
 
 The stopped diagnostic can now show a rejection, a fresh reference and a successful match in the same LiDAR scan. Autonomous Start stays on HOLD while wheel travel, physical stopping and braking distance remain unverified.
 
+The offline camera comparison uses simulated images and clocks. Argus stays on HOLD. [Run the offline tracking study](robot_control/argus_avoidance/results/2026-12-30-tracking/README.md)
+
 ## 29 December 2026 · Connect the scanner to navigation
 
 [Read the C1 through manual33](robot_control/argus_avoidance/SHARED-C1.md) to check native scan timing while the manual controller keeps exclusive scanner access. The private export is opt-in and is active on the project Pi. One real sample matched all 11 pairs. Three others lost alignment. Autonomous motion remains on HOLD. Older installations can still use the [passive sensor check](robot_control/argus_avoidance/PASSIVE-CHECKS.md). The [direct scanner check](robot_control/argus_avoidance/V33.md) requires both controller services to be inactive. All three checks leave navigation on HOLD.
