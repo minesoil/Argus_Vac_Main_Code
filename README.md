@@ -1,5 +1,7 @@
 # Argus Vac · Master code
 
+**2 January 2027 · HOLD** · [What should the next session prove?](robot_control/AGENTS.md) The first missing measurement is the actual length of the printed 100 mm reference bar.
+
 [Find an earlier build and its pull request](robot_control/INTEGRATION-HISTORY.md) · [Read the 24 December home handoff](https://github.com/minesoil/Argus.vac-manual/blob/main/robot_control/navigation-v31/HANDOFF-HOME-2026-12-24.md)
 
 ## 30 December 2026 · Why a camera pair went missing
